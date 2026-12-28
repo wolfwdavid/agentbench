@@ -33,5 +33,47 @@ export default tseslint.config(
 			'no-eval': 'error',
 			'no-new-func': 'error'
 		}
+	},
+	{
+		// Core must give the same result on every engine and every run.
+		files: ['src/lib/core/**/*.ts'],
+		rules: {
+			'no-restricted-properties': [
+				'error',
+				{ object: 'Math', property: 'random' },
+				{ object: 'Math', property: 'log' },
+				{ object: 'Math', property: 'log2' },
+				{ object: 'Math', property: 'log10' },
+				{ object: 'Math', property: 'exp' },
+				{ object: 'Math', property: 'pow' },
+				{ object: 'Date', property: 'now' }
+			],
+			'no-restricted-syntax': [
+				'error',
+				{
+					selector: "NewExpression[callee.name='Date'][arguments.length=0]",
+					message: 'Core has no clock: pass the date in.'
+				},
+				{
+					selector: "BinaryExpression[operator='**']",
+					message: 'The ** operator is engine-approximated; multiply instead.'
+				},
+				{
+					selector: 'CallExpression[callee.property.name=/^toLocale/]',
+					message: 'Locale functions differ between machines.'
+				}
+			],
+			'no-restricted-imports': [
+				'error',
+				{
+					patterns: [
+						{
+							group: ['svelte', 'svelte/*', '$app/*', '**/ui/**', '**/cases*', '**/eval/**'],
+							message: 'Core is framework-free and the model must never see evaluation cases.'
+						}
+					]
+				}
+			]
+		}
 	}
 );
