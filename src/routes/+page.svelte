@@ -1,8 +1,11 @@
 <script lang="ts">
 	import { runAgent } from '#lib/core/agent.ts';
+	import { createAnthropicModel } from '#lib/core/models/anthropic.ts';
 	import { rulesModel } from '#lib/core/models/rules.ts';
 	import { tools } from '#lib/core/tools.ts';
 	import type { Model, Step, StopReason } from '#lib/core/types.ts';
+	import ModelPicker from '#lib/ui/ModelPicker.svelte';
+	import { session } from '#lib/ui/session.svelte.ts';
 	import TraceView, { STOP_TEXT } from '#lib/ui/TraceView.svelte';
 
 	const STEP_DELAY_MS = 600;
@@ -19,6 +22,7 @@
 	let stop = $state<StopReason | null>(null);
 	let error = $state<string | undefined>();
 	let status = $state('');
+	let answeredBy = $state('');
 	let running = $state(false);
 	let controller: AbortController | undefined;
 	// Set once the page is interactive, so nothing types into a form that cannot answer yet.
@@ -62,6 +66,14 @@
 			controller?.abort();
 			return;
 		}
+		const real = session.choice !== 'rules';
+		const apiKey = session.apiKey.trim();
+		if (real && !apiKey) {
+			status = 'Enter your Anthropic API key first.';
+			return;
+		}
+		// No pacing for a real model: the network is the pace.
+		const model = real ? createAnthropicModel({ apiKey, model: session.choice }) : pacedModel;
 		controller = new AbortController();
 		running = true;
 		steps = [];
@@ -70,7 +82,7 @@
 		status = 'Run started.';
 		const trace = await runAgent({
 			question,
-			model: pacedModel,
+			model,
 			tools,
 			signal: controller.signal,
 			onStep: (step) => {
@@ -82,6 +94,7 @@
 		});
 		stop = trace.stop;
 		error = trace.error;
+		answeredBy = real ? `real model ${trace.model}` : 'built-in rule-based policy';
 		const detail = trace.stop === 'model_error' && trace.error ? ` ${trace.error}` : '';
 		status = `Run finished. ${STOP_TEXT[trace.stop]}${detail}`;
 		running = false;
@@ -113,7 +126,14 @@
 	{/each}
 </ul>
 
+<!-- Outside the form: a password field in a submitted form makes browsers offer to save it, and the form's Tab order stays as it was. -->
+<ModelPicker />
+
 <p role="status">{status}</p>
+
+{#if answeredBy}
+	<p>Answered by: {answeredBy}</p>
+{/if}
 
 <TraceView {steps} {stop} {error} />
 

@@ -66,6 +66,17 @@ export default tseslint.config(
 		}
 	},
 	{
+		files: ['src/**/*.ts', 'src/**/*.svelte', 'src/**/*.svelte.ts'],
+		rules: {
+			'no-console': 'error',
+			'no-restricted-globals': [
+				'error',
+				{ name: 'localStorage', message: "The visitor's key must never reach storage." },
+				{ name: 'sessionStorage', message: "The visitor's key must never reach storage." }
+			]
+		}
+	},
+	{
 		// The documents file is loaded by core, so it must not lead to the cases either.
 		files: ['src/lib/core/**/*.ts', 'src/lib/data/docs.ts'],
 		rules: {

@@ -17,7 +17,7 @@ export default defineConfig({
 			},
 			csp: {
 				directives: {
-					'connect-src': ['self'],
+					'connect-src': ['self', 'https://api.anthropic.com'],
 					'script-src': ['self']
 				}
 			}

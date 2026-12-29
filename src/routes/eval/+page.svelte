@@ -9,6 +9,7 @@
 	import { runSuite, toSnapshot } from '#lib/eval/runner.ts';
 	import { CAUSE_TEXT } from '#lib/eval/scorers.ts';
 	import type { Cause, CaseResult, Summary } from '#lib/eval/types.ts';
+	import ModelPicker from '#lib/ui/ModelPicker.svelte';
 	import TraceView from '#lib/ui/TraceView.svelte';
 
 	const CAUSE_ORDER: Cause[] = [
@@ -119,6 +120,8 @@
 	{cases.length} fixed cases run against the built-in model, a rule-based policy, not a language model.
 	No key is needed and nothing leaves the page.
 </p>
+
+<ModelPicker />
 
 <button type="button" bind:this={button} onclick={run}>{running ? 'Stop' : 'Run suite'}</button>
 
