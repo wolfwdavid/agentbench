@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import type { Snapshot } from '../src/lib/eval/types.ts';
+import { contrast, type Rgb } from '../src/lib/ui/contrast.ts';
 
 let failedResponses: string[];
 let consoleErrors: string[];
@@ -811,4 +812,217 @@ test('asks for the key before a real-model suite', async ({ page }) => {
 	expect(dialogs.messages).toEqual([]);
 	expect(sent).toHaveLength(0);
 	providerOnly();
+});
+
+const PAGES = ['./', './eval'] as const;
+
+// Each page in the state with the most on it: a finished run and, on the Evaluation page, one trace open.
+async function finished(page: Page, path: (typeof PAGES)[number], openDetails = false) {
+	if (path === './') {
+		await page.goto('./');
+		await ask(page, 'How long can I borrow a DVD?');
+		await expect(page.getByRole('status')).toContainText('Run finished.');
+	} else {
+		await runSuite(page);
+		await page.getByRole('link', { name: 'Trace for lookup-01', exact: true }).click();
+		await expect(page.getByRole('list', { name: 'Agent steps' })).toHaveCount(1);
+	}
+	if (openDetails) {
+		await page.evaluate(() => {
+			for (const details of document.querySelectorAll('details')) details.open = true;
+		});
+	}
+}
+
+// A colour the page reports that is not a plain opaque rgb() counts as no contrast at all.
+function ratio(foreground: string, background: string): number {
+	const read = (text: string): Rgb | null => {
+		const parts = /^rgb\((\d+), (\d+), (\d+)\)$/.exec(text);
+		return parts ? [Number(parts[1]), Number(parts[2]), Number(parts[3])] : null;
+	};
+	const [a, b] = [read(foreground), read(background)];
+	return a && b ? contrast(a, b) : 0;
+}
+
+test('meets contrast in light and dark themes', async ({ page }) => {
+	const lowest: Record<string, number> = {};
+	for (const path of PAGES) {
+		await finished(page, path, true);
+		// Focus arrives by keyboard, so the focus outline is drawn.
+		const button = page.getByRole('button', { name: path === './' ? 'Ask' : 'Run suite', exact: true });
+		await button.focus();
+		await page.keyboard.press('Tab');
+		await page.keyboard.press('Shift+Tab');
+		await expect(button).toBeFocused();
+
+		for (const scheme of ['light', 'dark'] as const) {
+			await page.emulateMedia({ colorScheme: scheme });
+			const seen = await page.evaluate(() => {
+				// The nearest ancestor-or-self that paints a background.
+				const behind = (start: Element | null): string => {
+					for (let node = start; node; node = node.parentElement) {
+						const colour = getComputedStyle(node).backgroundColor;
+						if (colour !== 'rgba(0, 0, 0, 0)') return colour;
+					}
+					return 'none';
+				};
+				const focused = document.activeElement!;
+				const outline = getComputedStyle(focused);
+				return {
+					body: getComputedStyle(document.body).backgroundColor,
+					text: [
+						...document.body.querySelectorAll(
+							'h1, h2, p, li, label, summary, pre, a, button, input, select, th, td, caption'
+						)
+					]
+						.filter((element) => element.checkVisibility())
+						.map((element) => ({
+							what: `${element.tagName} ${(element.textContent ?? '').trim().slice(0, 40)}`,
+							color: getComputedStyle(element).color,
+							background: behind(element)
+						})),
+					outline: {
+						style: outline.outlineStyle,
+						color: outline.outlineColor,
+						own: behind(focused),
+						around: behind(focused.parentElement)
+					}
+				};
+			});
+			expect(seen.body).toBe(scheme === 'dark' ? 'rgb(18, 18, 18)' : 'rgb(255, 255, 255)');
+			expect(seen.text.length).toBeGreaterThan(20);
+			const measured = seen.text.map((entry) => ({
+				...entry,
+				ratio: ratio(entry.color, entry.background)
+			}));
+			expect(measured.filter((entry) => entry.ratio < 4.5)).toEqual([]);
+			expect(seen.outline.style).toBe('solid');
+			expect(ratio(seen.outline.color, seen.outline.own)).toBeGreaterThanOrEqual(3);
+			expect(ratio(seen.outline.color, seen.outline.around)).toBeGreaterThanOrEqual(3);
+			lowest[scheme] = Math.min(lowest[scheme] ?? 21, ...measured.map((entry) => entry.ratio));
+		}
+		await page.emulateMedia({ colorScheme: null });
+	}
+	// Shown in the test report: the lowest text contrast found on the rendered pages.
+	test.info().annotations.push({
+		type: 'lowest text contrast',
+		description: `light ${lowest.light.toFixed(2)}, dark ${lowest.dark.toFixed(2)}`
+	});
+});
+
+test('has landmarks, one heading and a name for every control', async ({ page }) => {
+	const titles: string[] = [];
+	for (const path of PAGES) {
+		await finished(page, path, true);
+		await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+		titles.push(await page.title());
+		await expect(page.locator('main')).toHaveCount(1);
+		await expect(page.locator('nav')).toHaveCount(1);
+		await expect(page.getByRole('navigation', { name: 'Pages' })).toHaveCount(1);
+		await expect(page.locator('#main')).toHaveCount(1);
+		await expect(page.locator('h1')).toHaveCount(1);
+		const found = await page.evaluate(() => ({
+			firstFocusable: document
+				.querySelector('a[href], button, input, select, summary, [tabindex="0"]')
+				?.getAttribute('href'),
+			levels: [...document.querySelectorAll('h1, h2, h3, h4, h5, h6')].map((heading) =>
+				Number(heading.tagName.slice(1))
+			),
+			unnamed: [...document.querySelectorAll('button, input, select, a, summary')]
+				.filter((element) => {
+					const labels =
+						'labels' in element
+							? [...((element as HTMLInputElement).labels ?? [])]
+									.map((label) => label.textContent)
+									.join(' ')
+							: '';
+					const name = element.getAttribute('aria-label') ?? (labels.trim() || element.textContent);
+					return (name ?? '').trim() === '';
+				})
+				.map((element) => element.outerHTML.slice(0, 80))
+		}));
+		expect(found.firstFocusable).toBe('#main');
+		expect(found.unnamed).toEqual([]);
+		expect(found.levels[0]).toBe(1);
+		found.levels.forEach((level, index) => {
+			if (index > 0) expect(level).toBeLessThanOrEqual(found.levels[index - 1] + 1);
+		});
+	}
+	expect(titles.every((title) => title.trim() !== '')).toBe(true);
+	expect(new Set(titles).size).toBe(PAGES.length);
+});
+
+test('gives the results table real headers', async ({ page }) => {
+	await finished(page, './eval');
+	const table = page.getByRole('table');
+	await expect(table).toHaveCount(1);
+	await expect(table.locator('caption')).toHaveCount(1);
+	await expect(table.locator('thead th[scope="col"]')).toHaveCount(10);
+	const shape = await table.evaluate((element) => ({
+		caseRows: [...element.querySelectorAll('tbody tr[id]')].map((row) => ({
+			headers: row.querySelectorAll('th[scope="row"]').length,
+			cells: row.children.length
+		})),
+		otherRows: [...element.querySelectorAll('tbody tr:not([id])')].map((row) =>
+			[...row.children].map((cell) => `${cell.tagName} ${cell.getAttribute('colspan')}`)
+		),
+		roles: element.parentElement!.querySelectorAll('table[role], tr[role], th[role], td[role]')
+			.length
+	}));
+	expect(shape.caseRows).toHaveLength(30);
+	for (const row of shape.caseRows) expect(row).toEqual({ headers: 1, cells: 10 });
+	// The open trace: one cell across every column.
+	expect(shape.otherRows).toEqual([['TD 10']]);
+	expect(shape.roles).toBe(0);
+});
+
+test('follows a logical focus order on the Evaluation page', async ({ page }) => {
+	await page.goto('./eval');
+	await page.locator('button[data-ready]').waitFor();
+	const main = page.locator('main');
+	const stops = [
+		page.getByRole('link', { name: 'Skip to main content' }),
+		page.getByRole('link', { name: 'Ask', exact: true }),
+		page.getByRole('link', { name: 'Evaluation', exact: true }),
+		main.locator('summary', { hasText: 'Real model (optional)' }),
+		page.getByRole('button', { name: 'Run suite', exact: true }),
+		main.locator('summary', { hasText: 'How scoring works' }),
+		page.getByRole('checkbox', { name: 'Show failures only' }),
+		page.getByRole('region', { name: 'Results table' }),
+		page.getByRole('link', { name: 'Trace for arith-01', exact: true })
+	];
+	for (const [index, stop] of stops.entries()) {
+		await page.keyboard.press('Tab');
+		await expect(stop).toBeFocused();
+		expect(await stop.evaluate((element) => getComputedStyle(element).outlineStyle)).not.toBe(
+			'none'
+		);
+		// The table exists only after a run, started here from the keyboard with focus left where it is.
+		if (index === 4) {
+			await page.keyboard.press('Enter');
+			await expect(page.getByRole('status')).toContainText('Suite finished');
+			await expect(stop).toBeFocused();
+		}
+	}
+});
+
+test('reflows at 320 pixels and keeps controls at least 24 pixels tall', async ({ page }) => {
+	await page.setViewportSize({ width: 320, height: 800 });
+	for (const path of PAGES) {
+		await finished(page, path, true);
+		const found = await page.evaluate(() => ({
+			width: document.documentElement.scrollWidth,
+			short: [...document.querySelectorAll('button, select, input, summary, nav a')]
+				.filter((element) => element.checkVisibility())
+				.map((element) => ({ element, box: element.getBoundingClientRect() }))
+				.filter(
+					({ element, box }) =>
+						box.height < 24 || (element.matches('[type="checkbox"]') && box.width < 24)
+				)
+				.map(({ element, box }) => `${element.outerHTML.slice(0, 60)} ${box.width}x${box.height}`)
+		}));
+		expect(found.width).toBeLessThanOrEqual(320);
+		expect(found.short).toEqual([]);
+	}
+	await expect(page.getByRole('checkbox', { name: 'Show failures only' })).toBeVisible();
 });
