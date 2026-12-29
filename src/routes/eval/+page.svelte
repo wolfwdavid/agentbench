@@ -315,7 +315,7 @@
 
 	th,
 	td {
-		border: 1px solid;
+		border: 1px solid var(--border);
 		padding: 0.25rem 0.5rem;
 		text-align: start;
 		vertical-align: top;
