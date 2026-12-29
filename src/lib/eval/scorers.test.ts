@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { tools } from '../core/tools.ts';
-import type { Trace } from '../core/types.ts';
+import type { Step, Trace } from '../core/types.ts';
 import { cases } from '../data/cases.ts';
 import { docs } from '../data/docs.ts';
-import { checkAnswer, scoreCase } from './scorers.ts';
-import type { EvalCase, Expectation } from './types.ts';
+import { CAUSE_TEXT, checkAnswer, scoreCase, summarize } from './scorers.ts';
+import type { EvalCase, ExpectedCall, Expectation } from './types.ts';
 
 const number = (value: number): Expectation => ({ type: 'number', value });
 const refusal: Expectation = {
@@ -163,5 +163,228 @@ describe('scoreCase: pass', () => {
 		expect(scoreCase(evalCase, trace({ steps: [{ kind: 'answer', text: '142' }] })).pass).toBe(
 			false
 		);
+	});
+});
+
+const answer = (text: string): Step => ({ kind: 'answer', text });
+const call = (tool: string, args: unknown): Step => ({
+	kind: 'call',
+	tool,
+	args,
+	ok: true,
+	result: 0
+});
+const failed = (tool: string, args: unknown, error: string): Step => ({
+	kind: 'call',
+	tool,
+	args,
+	ok: false,
+	error
+});
+const searched = (...ids: string[]): Step => ({
+	kind: 'call',
+	tool: 'search_docs',
+	args: { query: 'q', k: 3 },
+	ok: true,
+	result: ids.map((id) => ({ id, title: 't', text: 'x', score: 1 }))
+});
+const sum = (expression: string): Step => call('calculator', { expression });
+
+const S: ExpectedCall = { tool: 'search_docs' };
+const C: ExpectedCall = { tool: 'calculator' };
+const calc = (expression: string): ExpectedCall => ({ tool: 'calculator', args: { expression } });
+
+const base: EvalCase = {
+	id: 'x',
+	category: 'multi-step',
+	question: 'q',
+	expected: number(42),
+	knownWrong: '43'
+};
+
+// Scores a run that made these calls and then answered.
+function score(extra: Partial<EvalCase>, calls: Step[], text = '42') {
+	return scoreCase({ ...base, ...extra }, trace({ steps: [...calls, answer(text)] }));
+}
+
+describe('scoreCase: tool calls', () => {
+	it('matches the same calls in another order', () => {
+		const result = score({ expectedCalls: [S, calc('6 * 7')] }, [sum('6 * 7'), searched('doc-01')]);
+		expect(result.tools).toBe(true);
+	});
+
+	it('does not match with an extra call', () => {
+		expect(score({ expectedCalls: [S] }, [searched('doc-01'), sum('6 * 7')]).tools).toBe(false);
+	});
+
+	it('does not match with a missing call', () => {
+		expect(score({ expectedCalls: [S, C] }, [searched('doc-01')]).tools).toBe(false);
+	});
+
+	it('does not match a call that failed', () => {
+		const calls = [failed('calculator', { expression: '6 * 7' }, 'boom')];
+		expect(score({ expectedCalls: [calc('6 * 7')] }, calls).tools).toBe(false);
+		expect(score({ expectedCalls: [C] }, calls).tools).toBe(false);
+	});
+
+	it('matches arguments whose keys come in another order', () => {
+		const expectedCalls = [
+			{ tool: 'date_math', args: { op: 'diff_days', from: '2026-01-01', to: '2026-03-01' } }
+		];
+		const calls = [call('date_math', { to: '2026-03-01', from: '2026-01-01', op: 'diff_days' })];
+		expect(score({ expectedCalls }, calls).tools).toBe(true);
+	});
+
+	it('does not match different arguments', () => {
+		expect(score({ expectedCalls: [calc('6 * 7')] }, [sum('7 * 6')]).tools).toBe(false);
+	});
+
+	it('matches any arguments when the expected call names only the tool', () => {
+		expect(score({ expectedCalls: [C] }, [sum('7 * 6')]).tools).toBe(true);
+	});
+
+	it('pairs the calls that fix arguments before the name-only ones', () => {
+		const calls = [sum('1 + 1'), sum('2 + 2')];
+		expect(score({ expectedCalls: [C, calc('1 + 1')] }, calls).tools).toBe(true);
+		expect(score({ expectedCalls: [C, calc('3 + 3')] }, calls).tools).toBe(false);
+	});
+
+	it('does not match two expected calls to one call', () => {
+		expect(score({ expectedCalls: [C, C] }, [sum('1 + 1'), searched('doc-01')]).tools).toBe(false);
+	});
+
+	it('treats an empty list as no call expected', () => {
+		expect(score({ expectedCalls: [] }, []).tools).toBe(true);
+		expect(score({ expectedCalls: [] }, [searched('doc-01')]).tools).toBe(false);
+	});
+
+	it('gives null when the case lists no expected calls', () => {
+		expect(score({}, [sum('6 * 7')]).tools).toBeNull();
+	});
+});
+
+describe('scoreCase: retrieval', () => {
+	it('is true when a relevant document was retrieved', () => {
+		const result = score({ relevantDocIds: ['doc-02'] }, [searched('doc-05', 'doc-02')]);
+		expect(result.retrieval).toBe(true);
+	});
+
+	it('is false when the agent never searched or retrieved other documents', () => {
+		expect(score({ relevantDocIds: ['doc-02'] }, []).retrieval).toBe(false);
+		expect(score({ relevantDocIds: ['doc-02'] }, [searched('doc-05')]).retrieval).toBe(false);
+		const failedSearch = [failed('search_docs', { query: 'doc-02' }, 'boom')];
+		expect(score({ relevantDocIds: ['doc-02'] }, failedSearch).retrieval).toBe(false);
+	});
+
+	it('gives null when the case labels no relevant document', () => {
+		expect(score({}, [searched('doc-02')]).retrieval).toBeNull();
+	});
+});
+
+describe('scoreCase: a run with no answer', () => {
+	const evalCase: EvalCase = { ...base, expectedCalls: [S], relevantDocIds: ['doc-02'] };
+
+	it('gets no credit when it did not end with an answer', () => {
+		const result = scoreCase(evalCase, trace({ steps: [searched('doc-02')], stop: 'step_limit' }));
+		expect(result).toMatchObject({ pass: false, tools: false, retrieval: false });
+	});
+
+	it('gets no credit for an empty answer', () => {
+		const result = scoreCase(evalCase, trace({ steps: [searched('doc-02'), answer('  ')] }));
+		expect(result).toMatchObject({ pass: false, tools: false, retrieval: false });
+	});
+
+	it('gets credit on all three with the same calls and an answer', () => {
+		const result = scoreCase(evalCase, trace({ steps: [searched('doc-02'), answer('42')] }));
+		expect(result).toMatchObject({ pass: true, tools: true, retrieval: true, cause: null });
+		expect(result.reason).toBe('');
+	});
+});
+
+describe('scoreCase: cause of a failure', () => {
+	const evalCase: EvalCase = { ...base, expectedCalls: [S], relevantDocIds: ['doc-02'] };
+
+	it('is no_answer first, even when a tool call failed', () => {
+		const steps = [failed('calculator', { expression: '1 / 0' }, 'division by zero')];
+		const result = scoreCase(evalCase, trace({ steps, stop: 'step_limit' }));
+		expect(result.cause).toBe('no_answer');
+		expect(result.reason).toBe('The run ended without an answer (step_limit).');
+		const empty = scoreCase(evalCase, trace({ steps: [answer('')] }));
+		expect(empty.cause).toBe('no_answer');
+		expect(empty.reason).toBe('The answer was empty.');
+	});
+
+	it('is tool_error before retrieval_miss', () => {
+		const calls = [failed('calculator', { expression: '1 / 0' }, 'division by zero')];
+		const result = score(evalCase, calls, 'I could not work that out');
+		expect(result.retrieval).toBe(false);
+		expect(result.cause).toBe('tool_error');
+		expect(result.reason).toBe('A tool call failed: division by zero');
+	});
+
+	it('is retrieval_miss before wrong_tools', () => {
+		const result = score(evalCase, [searched('doc-05', 'doc-06'), sum('1 + 1')], '2');
+		expect(result).toMatchObject({ tools: false, retrieval: false, cause: 'retrieval_miss' });
+		expect(result.reason).toBe('Retrieved doc-05, doc-06; a relevant document is doc-02.');
+		expect(score(evalCase, [], '2').reason).toBe(
+			'Retrieved nothing; a relevant document is doc-02.'
+		);
+	});
+
+	it('is wrong_tools before wrong_answer', () => {
+		const result = score(evalCase, [searched('doc-02'), sum('1 + 1')], '2');
+		expect(result).toMatchObject({ tools: false, retrieval: true, cause: 'wrong_tools' });
+		expect(result.reason).toBe('Called search_docs, calculator; expected search_docs.');
+		expect(score({ expectedCalls: [] }, [sum('1 + 1')], '2').reason).toBe(
+			'Called calculator; expected no tool.'
+		);
+		expect(score({ expectedCalls: [C] }, [], '2').reason).toBe('Called no tool; expected calculator.');
+	});
+
+	it('is wrong_answer when only the answer is wrong', () => {
+		const result = score(evalCase, [searched('doc-02')], '43');
+		expect(result).toMatchObject({ tools: true, retrieval: true, cause: 'wrong_answer' });
+		expect(result.reason).toBe('Expected 42; the answer does not give it.');
+	});
+
+	it('is null for a pass, even when the tool calls differ', () => {
+		const result = score(evalCase, [searched('doc-02'), sum('6 * 7')]);
+		expect(result).toMatchObject({ pass: true, tools: false, cause: null, reason: '' });
+	});
+
+	it('has a label for every cause', () => {
+		expect(CAUSE_TEXT).toEqual({
+			no_answer: 'No answer',
+			tool_error: 'A tool call failed',
+			retrieval_miss: 'Relevant document not retrieved',
+			wrong_tools: 'Tool calls differ from expected',
+			wrong_answer: 'Wrong answer'
+		});
+	});
+});
+
+describe('summarize', () => {
+	it('counts each score over the cases that have it', () => {
+		const results = [
+			score({ expectedCalls: [S], relevantDocIds: ['doc-02'] }, [searched('doc-02')]),
+			score({ expectedCalls: [C] }, [sum('6 * 7')], '41'),
+			score({}, [], '42'),
+			score({ expectedCalls: [] }, [searched('doc-01')], '40')
+		];
+		expect(summarize(results)).toEqual({
+			pass: { count: 2, of: 4 },
+			tools: { count: 2, of: 3 },
+			retrieval: { count: 1, of: 1 },
+			causes: { no_answer: 0, tool_error: 0, retrieval_miss: 0, wrong_tools: 1, wrong_answer: 1 }
+		});
+	});
+
+	it('gives zeros for no results', () => {
+		expect(summarize([])).toEqual({
+			pass: { count: 0, of: 0 },
+			tools: { count: 0, of: 0 },
+			retrieval: { count: 0, of: 0 },
+			causes: { no_answer: 0, tool_error: 0, retrieval_miss: 0, wrong_tools: 0, wrong_answer: 0 }
+		});
 	});
 });

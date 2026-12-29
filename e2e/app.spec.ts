@@ -200,9 +200,39 @@ test('runs the suite and shows the pass rate', async ({ page }) => {
 	await page.locator('button[data-ready]').waitFor();
 	await page.getByRole('button', { name: 'Run suite', exact: true }).click();
 	await expect(page.getByRole('status')).toContainText('Suite finished');
-	await expect(page.locator('main')).toContainText(/Pass rate: \d+ of 30/);
+	const main = page.locator('main');
+	await expect(main).toContainText(/Pass rate: \d+ of 30/);
+	await expect(main).toContainText(/Tool-call accuracy: \d+ of 30/);
+	await expect(main).toContainText(/Retrieval hit rate: \d+ of 14/);
 	const rows = page.getByRole('table', { name: 'Results for each case' }).locator('tbody tr');
 	await expect(rows).toHaveCount(30);
+	// The built-in model really fails some cases, and the page says so.
+	expect(await rows.getByRole('cell', { name: 'Fail', exact: true }).count()).toBeGreaterThan(0);
+	expect(await rows.getByRole('cell', { name: 'Pass', exact: true }).count()).toBeGreaterThan(0);
+});
+
+test('defines each score one click away', async ({ page }) => {
+	await page.goto('./eval');
+	await page.locator('button[data-ready]').waitFor();
+	await expect(page.getByText('in any order')).toBeHidden();
+	await page.getByText('How scoring works').click();
+	await expect(page.getByText('in any order')).toBeVisible();
+	await expect(page.getByText('last number')).toBeVisible();
+});
+
+test('keeps focus and one status region during a suite run', async ({ page }) => {
+	await page.goto('./eval');
+	await page.locator('button[data-ready]').waitFor();
+	const button = page.getByRole('button', { name: 'Run suite', exact: true });
+	await button.focus();
+	await page.keyboard.press('Enter');
+	const main = page.locator('main#main');
+	await expect(main.getByRole('status')).toContainText('Suite finished');
+	await expect(button).toBeFocused();
+	await expect(main.locator('[role="status"]')).toHaveCount(1);
+	await expect(main.locator('[role="alert"]')).toHaveCount(0);
+	await expect(main.locator('[aria-live]')).toHaveCount(0);
+	await expect(main.locator('[role="status"] table')).toHaveCount(0);
 });
 
 test('moves between the Ask and Evaluation pages', async ({ page }) => {
