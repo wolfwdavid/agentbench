@@ -49,6 +49,41 @@ test('answers an arithmetic question step by step', async ({ page }) => {
 	await expect(page.locator('main')).toContainText('rule-based policy, not a language model');
 });
 
+test('says when the step limit stopped the run', async ({ page }) => {
+	await page.goto('./');
+	await ask(page, 'What is 1+1, 2+2, 3+3, 4+4, 5+5, 6+6 and 7+7?');
+	const list = page.getByRole('list', { name: 'Agent steps' });
+	await expect(list.getByRole('listitem')).toHaveCount(6);
+	const sentence = 'Stopped: reached the step limit of 6 steps.';
+	await expect(page.getByRole('status')).toContainText(sentence);
+	// The sentence right after the list, apart from the status region.
+	await expect(list.locator('xpath=following-sibling::p[1]')).toContainText(sentence);
+});
+
+test('shows a failed tool call as an error step and carries on', async ({ page }) => {
+	await page.goto('./');
+	await ask(page, 'What is 5 / 0?');
+	const items = page.getByRole('list', { name: 'Agent steps' }).getByRole('listitem');
+	await expect(items.nth(0)).toContainText('Error');
+	await expect(items.nth(0)).toContainText('division by zero');
+	await expect(items.nth(1)).toContainText('I could not work that out');
+	await expect(page.locator('main')).toContainText('Stopped: the agent gave an answer.');
+});
+
+test('gives the same trace for the same question', async ({ page }) => {
+	const list = page.getByRole('list', { name: 'Agent steps' });
+	const trace = async () => {
+		await ask(page, 'What is 12 * (3 + 4)?');
+		await expect(page.getByRole('status')).toContainText('Run finished.');
+		return list.innerText();
+	};
+	await page.goto('./');
+	const first = await trace();
+	await page.reload();
+	expect(await trace()).toBe(first);
+	expect(first).toContain('84');
+});
+
 test('loads under the base path', async ({ page }) => {
 	const response = await page.goto('./');
 	expect(response?.status()).toBe(200);

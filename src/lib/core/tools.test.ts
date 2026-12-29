@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { callTool, evaluate, tools } from './tools.ts';
+import { describe, expect, it, vi } from 'vitest';
+import { calculator, callTool, evaluate, tools } from './tools.ts';
 
 describe('evaluate', () => {
 	it.each([
@@ -31,5 +31,24 @@ describe('callTool', () => {
 			ok: true,
 			result: 4
 		});
+	});
+
+	it.each([[{ expression: 42 }], [{}], [{ expression: '1+1', extra: true }]])(
+		'rejects arguments %j without running the tool',
+		async (args) => {
+			const run = vi.fn();
+			const spy = { ...calculator, name: 'spy', run };
+			for (const name of ['calculator', 'spy']) {
+				const step = await callTool([...tools, spy], name, args);
+				expect(step).toMatchObject({ kind: 'call', tool: name, args, ok: false });
+				expect(step).toHaveProperty('error', expect.stringMatching(/^invalid arguments: /));
+			}
+			expect(run).not.toHaveBeenCalled();
+		}
+	);
+
+	it('reports a tool failure as a failed step', async () => {
+		const step = await callTool(tools, 'calculator', { expression: '5 / 0' });
+		expect(step).toMatchObject({ ok: false, error: 'division by zero' });
 	});
 });

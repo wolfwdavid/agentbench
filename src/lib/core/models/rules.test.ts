@@ -1,0 +1,50 @@
+import { describe, expect, it } from 'vitest';
+import { runAgent } from '../agent.ts';
+import { tools } from '../tools.ts';
+import { rulesModel } from './rules.ts';
+
+const run = (question: string) => runAgent({ question, model: rulesModel, tools });
+
+describe('rulesModel', () => {
+	it.each(['Please compute 12 * (3 + 4) for me', 'What is 12 * (3 + 4)?'])(
+		'finds the expression in "%s"',
+		async (question) => {
+			const trace = await run(question);
+			expect(trace.steps[0]).toMatchObject({
+				kind: 'call',
+				tool: 'calculator',
+				args: { expression: '12 * (3 + 4)' }
+			});
+			expect(trace.steps[1]).toMatchObject({ kind: 'answer', text: expect.stringContaining('84') });
+		}
+	);
+
+	it('runs out of steps on seven sums', async () => {
+		const trace = await run('What is 1+1, 2+2, 3+3, 4+4, 5+5, 6+6 and 7+7?');
+		expect(trace.stop).toBe('step_limit');
+		expect(trace.steps).toHaveLength(6);
+		expect(trace.steps.every((step) => step.kind === 'call' && step.tool === 'calculator')).toBe(
+			true
+		);
+	});
+
+	it('answers after a failed calculation', async () => {
+		const trace = await run('What is 5 / 0?');
+		expect(trace.stop).toBe('answer');
+		expect(trace.steps[0]).toMatchObject({ kind: 'call', tool: 'calculator', ok: false });
+		expect(trace.steps[1]).toMatchObject({
+			kind: 'answer',
+			text: expect.stringMatching(/^I could not work that out/)
+		});
+	});
+
+	it('does not treat a date as arithmetic', async () => {
+		const trace = await run('The meeting is on 2026-03-01');
+		expect(trace.steps.some((step) => step.kind === 'call')).toBe(false);
+	});
+
+	it('says so when no rule applies', async () => {
+		const trace = await run('Hello there');
+		expect(trace.steps).toEqual([{ kind: 'answer', text: 'I have no rule for that question.' }]);
+	});
+});
