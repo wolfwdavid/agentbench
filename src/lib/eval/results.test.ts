@@ -2,12 +2,14 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { ANTHROPIC_MODELS } from '../core/models/anthropic.ts';
 import { rulesModel } from '../core/models/rules.ts';
 import { tools } from '../core/tools.ts';
 import { cases } from '../data/cases.ts';
 import { docs } from '../data/docs.ts';
 import { runSuite, toSnapshot } from './runner.ts';
-import type { Snapshot } from './types.ts';
+import { CAUSE_TEXT } from './scorers.ts';
+import type { Cause, Snapshot } from './types.ts';
 
 const file = fileURLToPath(new URL('../data/results.json', import.meta.url));
 const readme = fileURLToPath(new URL('../../../README.md', import.meta.url));
@@ -62,5 +64,68 @@ describe('committed results file', () => {
 		expect(text).toContain(
 			`Retrieval hit rate: ${summary.retrieval.count} of ${summary.retrieval.of}`
 		);
+	});
+});
+
+// The README is checked against the results file, so its failure list cannot drift from the suite.
+describe('README', () => {
+	const text = () => readFileSync(readme, 'utf8').replace(/\r\n/g, '\n');
+	// From a heading line to the next heading that matches `until`.
+	const from = (whole: string, heading: string, until: RegExp): string => {
+		const start = whole.split('\n').indexOf(heading);
+		expect(start, `heading "${heading}"`).toBeGreaterThanOrEqual(0);
+		const rest = whole.split('\n').slice(start + 1);
+		const end = rest.findIndex((line) => until.test(line));
+		return rest.slice(0, end === -1 ? undefined : end).join('\n');
+	};
+
+	it('has every section', () => {
+		const lines = text().split('\n');
+		for (const heading of [
+			'## What it is',
+			'## Run it',
+			'## Results',
+			'## Failing cases',
+			'## Real-model mode',
+			'## Accessibility',
+			'## What these scores do not show'
+		]) {
+			expect(lines).toContain(heading);
+		}
+	});
+
+	it('lists every failing case under its cause, with that cause\'s count', () => {
+		const { summary, cases: entries } = committed();
+		const failing = from(text(), '## Failing cases', /^## /);
+		for (const [cause, count] of Object.entries(summary.causes) as [Cause, number][]) {
+			const heading = `### ${CAUSE_TEXT[cause]} (${count})`;
+			if (count === 0) {
+				expect(failing).not.toContain(`### ${CAUSE_TEXT[cause]}`);
+				continue;
+			}
+			const block = from(failing, heading, /^#/);
+			const ids = entries.filter((entry) => entry.cause === cause).map((entry) => entry.id);
+			expect(ids).toHaveLength(count);
+			for (const id of ids) expect(block, `${id} under "${heading}"`).toContain(`\`${id}\``);
+		}
+		for (const entry of entries) {
+			if (entry.pass) expect(failing, `passing case ${entry.id}`).not.toContain(entry.id);
+		}
+		const listed = entries.filter((entry) => failing.includes(entry.id));
+		expect(listed).toHaveLength(summary.pass.of - summary.pass.count);
+		expect(failing).toContain(`${summary.pass.of - summary.pass.count} of ${summary.pass.of}`);
+	});
+
+	it('says what was not verified and publishes no real-model score', () => {
+		const whole = text();
+		for (const id of ANTHROPIC_MODELS) expect(whole).toContain(id);
+		const flat = whole.replace(/\s+/g, ' ');
+		expect(flat).toContain('has not been verified against the live API by the author');
+		expect(flat).toContain('No automated accessibility scanner and no screen reader was used');
+		expect(flat).toContain('Chromium');
+		expect(flat).toContain('not a language model');
+		for (const line of whole.split('\n')) {
+			if (line.includes('claude-')) expect(line).not.toMatch(/\bof \d+\b/);
+		}
 	});
 });
