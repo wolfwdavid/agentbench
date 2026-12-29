@@ -30,14 +30,27 @@ export type EvalCase = {
 	knownWrong: string;
 };
 
+// The first thing that went wrong in a failing case.
+export type Cause = 'no_answer' | 'tool_error' | 'retrieval_miss' | 'wrong_tools' | 'wrong_answer';
+
 export type CaseResult = {
 	id: string;
 	pass: boolean;
+	// null: the case does not take part in that score.
+	tools: boolean | null;
+	retrieval: boolean | null;
+	cause: Cause | null;
 	expected: string;
 	actual: string;
+	reason: string;
 	trace: Trace;
 };
 
 export type Count = { count: number; of: number };
 
-export type Summary = { pass: Count };
+export type Summary = {
+	pass: Count;
+	tools: Count;
+	retrieval: Count;
+	causes: Record<Cause, number>;
+};
