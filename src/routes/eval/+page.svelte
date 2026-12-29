@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { tick, untrack } from 'svelte';
 	import { MAX_STEPS } from '#lib/core/agent.ts';
 	import { rulesModel } from '#lib/core/models/rules.ts';
 	import { tools } from '#lib/core/tools.ts';
@@ -7,6 +8,7 @@
 	import { runSuite } from '#lib/eval/runner.ts';
 	import { CAUSE_TEXT } from '#lib/eval/scorers.ts';
 	import type { Cause, CaseResult, Summary } from '#lib/eval/types.ts';
+	import TraceView from '#lib/ui/TraceView.svelte';
 
 	const CAUSE_ORDER: Cause[] = [
 		'no_answer',
@@ -24,10 +26,14 @@
 	let status = $state('');
 	let running = $state(false);
 	let failuresOnly = $state(false);
+	// The case whose trace is open. It comes from the URL hash and nowhere else.
+	let selected = $state<string | null>(null);
+	// A passing row stays in the filtered table after its trace closes, so its focused link is not removed.
+	let kept = $state<string | null>(null);
 	const rows = $derived(
 		results
 			.map((result, index) => ({ result, evalCase: cases[index] }))
-			.filter(({ result }) => !failuresOnly || !result.pass)
+			.filter(({ result }) => !failuresOnly || !result.pass || result.id === kept)
 	);
 	const causes = $derived(
 		summary ? CAUSE_ORDER.filter((cause) => summary!.causes[cause] > 0) : []
@@ -36,8 +42,31 @@
 	// Set once the page is interactive, so nothing presses a button that cannot answer yet.
 	let button: HTMLButtonElement;
 
+	// The trace link that was just activated. Moving to "#<id>" makes the browser drop focus
+	// to the page, because a table row cannot take focus; the link gets it back.
+	let activated: HTMLAnchorElement | undefined;
+
+	// The hash is untrusted text: it is only compared with the known case ids, never rendered.
+	function readHash() {
+		activated?.focus({ preventScroll: true });
+		activated = undefined;
+		const id = location.hash.slice(1);
+		selected = cases.some((evalCase) => evalCase.id === id) ? id : null;
+		if (selected) kept = selected;
+	}
+
 	$effect(() => {
 		button.dataset.ready = '';
+		untrack(() => {
+			readHash();
+			// A link to one case runs the suite and shows that case, with no click.
+			if (selected && results.length === 0) {
+				void run().then(async () => {
+					await tick();
+					if (selected) document.getElementById(selected)?.scrollIntoView();
+				});
+			}
+		});
 		return () => controller?.abort();
 	});
 
@@ -71,6 +100,8 @@
 		running = false;
 	}
 </script>
+
+<svelte:window onhashchange={readHash} />
 
 <svelte:head>
 	<title>Evaluation - agentbench</title>
@@ -148,7 +179,10 @@
 	<input
 		type="checkbox"
 		bind:checked={failuresOnly}
-		onchange={() => (status = `Showing ${rows.length} of ${results.length} cases.`)}
+		onchange={() => {
+			kept = selected;
+			status = `Showing ${rows.length} of ${results.length} cases.`;
+		}}
 	/>
 	Show failures only
 </label>
@@ -169,6 +203,7 @@
 					<th scope="col">Tool calls</th>
 					<th scope="col">Retrieval</th>
 					<th scope="col">Reason</th>
+					<th scope="col">Trace</th>
 				</tr>
 			</thead>
 			<tbody>
@@ -183,7 +218,29 @@
 						<td>{scored(result.tools, 'Match', 'Differ')}</td>
 						<td>{scored(result.retrieval, 'Hit', 'Miss')}</td>
 						<td>{result.cause ? `${CAUSE_TEXT[result.cause]}: ${result.reason}` : ''}</td>
+						<td>
+							<!-- The same link opens and closes, so it keeps focus. Nothing has the id "closed", so closing does not jump. -->
+							<a
+								href={result.id === selected ? '#closed' : `#${result.id}`}
+								aria-expanded={result.id === selected}
+								onclick={(event) => (activated = event.currentTarget)}
+							>
+								{result.id === selected ? 'Close trace' : 'Trace'} for {result.id}
+							</a>
+						</td>
 					</tr>
+					{#if result.id === selected}
+						<tr>
+							<td colspan="10">
+								<p>Trace for {result.id}: {evalCase.question}</p>
+								<TraceView
+									steps={result.trace.steps}
+									stop={result.trace.stop}
+									error={result.trace.error}
+								/>
+							</td>
+						</tr>
+					{/if}
 				{/each}
 			</tbody>
 		</table>
@@ -216,7 +273,8 @@
 		vertical-align: top;
 	}
 
-	tbody th {
+	tbody th,
+	td a {
 		white-space: nowrap;
 	}
 </style>

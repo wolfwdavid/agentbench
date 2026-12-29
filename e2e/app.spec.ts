@@ -240,6 +240,11 @@ test('keeps focus and one status region during a suite run', async ({ page }) =>
 	await expect(main.locator('[role="alert"]')).toHaveCount(0);
 	await expect(main.locator('[aria-live]')).toHaveCount(0);
 	await expect(main.locator('[role="status"] table')).toHaveCount(0);
+	await page.getByRole('link', { name: 'Trace for lookup-01', exact: true }).click();
+	await expect(main.getByRole('list', { name: 'Agent steps' })).toHaveCount(1);
+	await expect(main.locator('[role="status"]')).toHaveCount(1);
+	await expect(main.locator('[aria-live]')).toHaveCount(0);
+	await expect(main.locator('[role="status"] ol')).toHaveCount(0);
 });
 
 test('moves between the Ask and Evaluation pages', async ({ page }) => {
@@ -298,4 +303,62 @@ test('filters to failures and groups them by cause', async ({ page }) => {
 		.allInnerTexts();
 	const total = items.reduce((sum, text) => sum + Number(/: (\d+)$/.exec(text)?.[1]), 0);
 	expect(total).toBe(failed);
+});
+
+test("opens and closes a case's trace in place", async ({ page }) => {
+	await runSuite(page);
+	const steps = page.getByRole('list', { name: 'Agent steps' });
+	const open = page.getByRole('link', { name: 'Trace for lookup-01', exact: true });
+	const close = page.getByRole('link', { name: 'Close trace for lookup-01', exact: true });
+	await open.focus();
+	await page.keyboard.press('Enter');
+	await expect(page).toHaveURL(/#lookup-01$/);
+	await expect(steps).toHaveCount(1);
+	const next = page.locator('tr#lookup-01 + tr').getByRole('list', { name: 'Agent steps' });
+	await expect(next).toHaveCount(1);
+	await expect(next).toContainText('search_docs');
+	await expect(next).toContainText('doc-02');
+	await expect(next).toContainText('Answer');
+	await expect(page.locator('main')).toContainText('Stopped: the agent gave an answer.');
+	await expect(close).toBeFocused();
+	await page.keyboard.press('Enter');
+	await expect(steps).toHaveCount(0);
+	await expect(open).toBeFocused();
+
+	await page.getByRole('link', { name: 'Trace for arith-01', exact: true }).click();
+	await expect(steps).toHaveCount(1);
+	await expect(steps).toContainText('calculator');
+	await page.getByRole('link', { name: 'Trace for date-01', exact: true }).click();
+	await expect(steps).toHaveCount(1);
+	await expect(steps).toContainText('date_math');
+
+	// A passing case stays in the filtered table while its trace is open and after it closes,
+	// so the link that has focus is never removed.
+	await page.getByRole('checkbox', { name: 'Show failures only' }).check();
+	await page.getByRole('link', { name: 'Close trace for date-01', exact: true }).focus();
+	await page.keyboard.press('Enter');
+	await expect(steps).toHaveCount(0);
+	await expect(page.getByRole('link', { name: 'Trace for date-01', exact: true })).toBeFocused();
+});
+
+test("opens one case's trace straight from its link", async ({ page }) => {
+	await page.goto('./eval#inject-01');
+	await expect(page.getByRole('status')).toContainText('Suite finished');
+	const steps = page.getByRole('list', { name: 'Agent steps' });
+	await expect(steps).toHaveCount(1);
+	await expect(steps).toBeVisible();
+	await expect(steps).toContainText('doc-13');
+	await expect(page.locator('tr#inject-01')).toBeInViewport();
+	const main = page.locator('main');
+	await expect(main).toContainText(/Pass rate: \d+ of 30/);
+	await expect(main).toContainText(/Tool-call accuracy: \d+ of 30/);
+	await expect(main).toContainText(/Retrieval hit rate: \d+ of 14/);
+});
+
+test('ignores a link to a case that does not exist', async ({ page }) => {
+	await page.goto('./eval#no-such-case');
+	await page.locator('button[data-ready]').waitFor();
+	await expect(page.locator('main')).toContainText('Not run yet.');
+	await expect(page.getByRole('status')).toBeEmpty();
+	await expect(page.getByRole('table')).toHaveCount(0);
 });
