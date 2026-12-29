@@ -124,6 +124,10 @@ test('works with the keyboard alone and keeps focus', async ({ page }) => {
 	await page.keyboard.press('Tab');
 	await expect(page.getByRole('link', { name: 'Skip to main content' })).toBeFocused();
 	await page.keyboard.press('Tab');
+	await expect(page.getByRole('link', { name: 'Ask', exact: true })).toBeFocused();
+	await page.keyboard.press('Tab');
+	await expect(page.getByRole('link', { name: 'Evaluation', exact: true })).toBeFocused();
+	await page.keyboard.press('Tab');
 	await expect(page.getByRole('textbox', { name: 'Your question' })).toBeFocused();
 	await page.keyboard.type('What is 1+1, 2+2 and 3+3?');
 	await page.keyboard.press('Tab');
@@ -199,4 +203,14 @@ test('runs the suite and shows the pass rate', async ({ page }) => {
 	await expect(page.locator('main')).toContainText(/Pass rate: \d+ of 30/);
 	const rows = page.getByRole('table', { name: 'Results for each case' }).locator('tbody tr');
 	await expect(rows).toHaveCount(30);
+});
+
+test('moves between the Ask and Evaluation pages', async ({ page }) => {
+	await page.goto('./');
+	await page.locator('form[data-ready]').waitFor();
+	await page.getByRole('link', { name: 'Evaluation', exact: true }).click();
+	await expect(page).toHaveURL(/\/agentbench\/eval$/);
+	await expect(page.getByRole('heading', { level: 1 })).toHaveText('Evaluation suite');
+	await page.getByRole('link', { name: 'Ask', exact: true }).click();
+	await expect(page.getByRole('heading', { level: 1 })).toHaveText('agentbench');
 });
