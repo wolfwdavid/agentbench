@@ -1,6 +1,6 @@
 <script lang="ts" module>
 	import { MAX_STEPS } from '#lib/core/agent.ts';
-	import type { Step, StopReason } from '#lib/core/types.ts';
+	import type { Passage, Step, StopReason } from '#lib/core/types.ts';
 
 	export const STOP_TEXT: Record<StopReason, string> = {
 		answer: 'Stopped: the agent gave an answer.',
@@ -25,7 +25,19 @@
 				<p>Step {index + 1}: {step.tool}</p>
 				<p>Arguments</p>
 				<pre>{JSON.stringify(step.args, null, 2)}</pre>
-				{#if step.ok}
+				{#if step.ok && step.tool === 'search_docs' && Array.isArray(step.result)}
+					<p>Passages retrieved</p>
+					<ol class="passages">
+						{#each step.result as Passage[] as passage (passage.id)}
+							<li>
+								<p>{passage.id}: {passage.title} (score {passage.score})</p>
+								<p>{passage.text}</p>
+							</li>
+						{:else}
+							<li>No passages matched.</li>
+						{/each}
+					</ol>
+				{:else if step.ok}
 					<p>Result</p>
 					<pre>{JSON.stringify(step.result, null, 2)}</pre>
 				{:else}
@@ -44,6 +56,11 @@
 	ol {
 		list-style: none;
 		padding: 0;
+	}
+
+	ol.passages {
+		list-style: decimal;
+		padding-left: 2rem;
 	}
 
 	pre {

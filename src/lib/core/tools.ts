@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { docs } from '../data/docs.ts';
+import { buildIndex, search } from './retriever.ts';
 import type { Step, Tool } from './types.ts';
 
 export function defineTool<S extends z.ZodType>(tool: {
@@ -103,4 +105,16 @@ export const calculator = defineTool({
 	run: ({ expression }) => evaluate(expression)
 });
 
-export const tools: Tool[] = [calculator];
+const index = buildIndex(docs);
+
+export const searchDocs = defineTool({
+	name: 'search_docs',
+	description: 'Find the passages of the library handbook that best match a query.',
+	schema: z.strictObject({
+		query: z.string().min(1).max(300),
+		k: z.number().int().min(1).max(5).default(3)
+	}),
+	run: ({ query, k }) => search(index, query, k)
+});
+
+export const tools: Tool[] = [searchDocs, calculator];

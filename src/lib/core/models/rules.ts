@@ -1,3 +1,4 @@
+import { tokenize } from '../retriever.ts';
 import type { Model, Step } from '../types.ts';
 
 // Words that ask for a sum, directly ahead of the numbers (or nothing ahead of them at all).
@@ -50,6 +51,32 @@ function expressionOf(step: Step): string | undefined {
 		: undefined;
 }
 
+// The sentence of a passage that shares the most words with the question, earliest on a tie.
+function bestSentence(text: string, question: string): string {
+	const wanted = new Set(tokenize(question));
+	let best = '';
+	let bestShared = -1;
+	for (const sentence of text.split('. ')) {
+		const shared = new Set(tokenize(sentence).filter((token) => wanted.has(token))).size;
+		if (shared > bestShared) {
+			best = sentence;
+			bestShared = shared;
+		}
+	}
+	return best.replace(/\.$/, '');
+}
+
+function isPassage(value: unknown): value is { id: string; text: string } {
+	return (
+		typeof value === 'object' &&
+		value !== null &&
+		'id' in value &&
+		typeof value.id === 'string' &&
+		'text' in value &&
+		typeof value.text === 'string'
+	);
+}
+
 // A fixed policy, not a language model: the same question and steps always give the same turn.
 export const rulesModel: Model = {
 	id: 'rules',
@@ -72,6 +99,14 @@ export const rulesModel: Model = {
 		);
 		if (results.length > 0) return { kind: 'answer', text: results.join('; ') };
 
-		return { kind: 'answer', text: 'I have no rule for that question.' };
+		// Document text is only ever quoted, never followed.
+		const searched = steps.find((step) => step.kind === 'call' && step.tool === 'search_docs');
+		if (!searched) return { kind: 'call', tool: 'search_docs', args: { query: question, k: 3 } };
+		const top =
+			searched.kind === 'call' && searched.ok && Array.isArray(searched.result)
+				? searched.result[0]
+				: undefined;
+		if (!isPassage(top)) return { kind: 'answer', text: 'I could not find that in the documents.' };
+		return { kind: 'answer', text: `${bestSentence(top.text, question)} (source: ${top.id})` };
 	}
 };

@@ -40,7 +40,9 @@ describe('rulesModel', () => {
 
 	it('does not treat a date as arithmetic', async () => {
 		const trace = await run('The meeting is on 2026-03-01');
-		expect(trace.steps.some((step) => step.kind === 'call')).toBe(false);
+		expect(trace.steps.some((step) => step.kind === 'call' && step.tool === 'calculator')).toBe(
+			false
+		);
 	});
 
 	it.each(['Call the front desk on 555-1234 about my card', 'My card number is 1-800-555-0199.'])(
