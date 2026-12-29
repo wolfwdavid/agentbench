@@ -190,3 +190,13 @@ test('loads under the base path', async ({ page }) => {
 		/connect-src 'self'/
 	);
 });
+
+test('runs the suite and shows the pass rate', async ({ page }) => {
+	await page.goto('./eval');
+	await page.locator('button[data-ready]').waitFor();
+	await page.getByRole('button', { name: 'Run suite', exact: true }).click();
+	await expect(page.getByRole('status')).toContainText('Suite finished');
+	await expect(page.locator('main')).toContainText(/Pass rate: \d+ of 30/);
+	const rows = page.getByRole('table', { name: 'Results for each case' }).locator('tbody tr');
+	await expect(rows).toHaveCount(30);
+});
