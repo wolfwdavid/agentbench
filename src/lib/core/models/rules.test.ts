@@ -111,4 +111,47 @@ describe('rulesModel', () => {
 			false
 		);
 	});
+
+	const calls = (trace: Awaited<ReturnType<typeof run>>) =>
+		trace.steps.filter((step) => step.kind === 'call');
+
+	it('counts the days between two dates', async () => {
+		const trace = await run('How many days from 2026-01-01 to 2026-03-01?');
+		expect(calls(trace)).toEqual([
+			{
+				kind: 'call',
+				tool: 'date_math',
+				args: { op: 'diff_days', from: '2026-01-01', to: '2026-03-01' },
+				ok: true,
+				result: 59
+			}
+		]);
+		expect(trace.steps.at(-1)).toMatchObject({ text: expect.stringContaining('59 days') });
+	});
+
+	it.each([
+		['What date is 10 days after 2026-12-25?', 10, '2027-01-04'],
+		['What date is 3 days before 2026-03-02?', -3, '2026-02-27']
+	])('adds days for "%s"', async (question, days, answer) => {
+		const trace = await run(question);
+		expect(calls(trace)).toHaveLength(1);
+		expect(trace.steps[0]).toMatchObject({ tool: 'date_math', args: { op: 'add_days', days } });
+		expect(trace.steps.at(-1)).toMatchObject({ text: expect.stringContaining(answer) });
+	});
+
+	it('answers after an impossible date', async () => {
+		const trace = await run('How many days from 2026-02-30 to 2026-03-05?');
+		expect(trace.steps[0]).toMatchObject({ kind: 'call', tool: 'date_math', ok: false });
+		expect(trace.steps[1]).toMatchObject({
+			kind: 'answer',
+			text: expect.stringMatching(/^I could not work that out/)
+		});
+		expect(trace.stop).toBe('answer');
+	});
+
+	it('searches for a date question that names no date', async () => {
+		const trace = await run('When does the summer reading programme start?');
+		expect(calls(trace).map((step) => step.tool)).toEqual(['search_docs']);
+		expect(trace.steps.at(-1)).toMatchObject({ text: expect.stringContaining('2026-06-15') });
+	});
 });

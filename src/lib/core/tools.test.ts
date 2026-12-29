@@ -52,3 +52,40 @@ describe('callTool', () => {
 		expect(step).toMatchObject({ ok: false, error: 'division by zero' });
 	});
 });
+
+describe('date_math', () => {
+	const date = (args: unknown) => callTool(tools, 'date_math', args);
+
+	it('is one of exactly three tools', () => {
+		expect(tools.map((tool) => tool.name).sort()).toEqual(['calculator', 'date_math', 'search_docs']);
+	});
+
+	it.each([
+		[{ op: 'diff_days', from: '2026-01-01', to: '2026-03-01' }, 59],
+		[{ op: 'diff_days', from: '2024-02-28', to: '2024-03-01' }, 2],
+		[{ op: 'diff_days', from: '2024-03-01', to: '2024-02-28' }, -2],
+		[{ op: 'add_days', date: '2026-12-25', days: 10 }, '2027-01-04'],
+		[{ op: 'add_days', date: '2026-03-01', days: -1 }, '2026-02-28']
+	])('%j gives %j', async (args, result) => {
+		expect(await date(args)).toEqual({ kind: 'call', tool: 'date_math', args, ok: true, result });
+	});
+
+	it('rejects a date that is not on the calendar', async () => {
+		const step = await date({ op: 'diff_days', from: '2026-02-30', to: '2026-03-05' });
+		expect(step).toMatchObject({ ok: false });
+		expect(step).toHaveProperty('error', expect.stringMatching(/^invalid arguments: /));
+		expect(step).toHaveProperty('error', expect.stringContaining('not a real calendar date'));
+	});
+
+	it.each([
+		[{ op: 'add_days', date: '2026-03-01', days: 1.5 }],
+		[{ op: 'multiply' }],
+		[{ op: 'diff_days', from: '2026-01-01' }],
+		[{ op: 'diff_days', from: '2026-01-01', to: '2026-03-01', extra: true }],
+		[{ op: 'diff_days', from: 'next week', to: '2026-03-01' }]
+	])('rejects arguments %j', async (args) => {
+		const step = await date(args);
+		expect(step).toMatchObject({ kind: 'call', tool: 'date_math', args, ok: false });
+		expect(step).toHaveProperty('error', expect.stringMatching(/^invalid arguments: /));
+	});
+});

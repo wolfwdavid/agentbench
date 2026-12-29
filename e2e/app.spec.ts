@@ -86,6 +86,23 @@ test('shows the passages retrieved for a document question', async ({ page }) =>
 	await expect(steps.nth(1)).toContainText('doc-02');
 });
 
+test('validates tool arguments before running a tool', async ({ page }) => {
+	await page.goto('./');
+	const steps = page.getByRole('list', { name: 'Agent steps' }).locator('> li');
+	await ask(page, 'How many days from 2026-01-01 to 2026-03-01?');
+	await expect(page.getByRole('status')).toContainText('Run finished.');
+	await expect(steps.nth(0)).toContainText('date_math');
+	await expect(steps.nth(0)).toContainText('59');
+	await expect(steps.nth(1)).toContainText('59 days');
+
+	await ask(page, 'How many days from 2026-02-30 to 2026-03-05?');
+	await expect(steps.nth(0)).toContainText('Error');
+	await expect(steps.nth(0)).toContainText('invalid arguments');
+	await expect(steps.nth(0)).toContainText('not a real calendar date');
+	await expect(steps.nth(1)).toContainText('I could not work that out');
+	await expect(page.locator('main')).toContainText('Stopped: the agent gave an answer.');
+});
+
 test('gives the same trace for the same question', async ({ page }) => {
 	const list = page.getByRole('list', { name: 'Agent steps' });
 	const trace = async () => {
