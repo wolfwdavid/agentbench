@@ -117,4 +117,39 @@ export const searchDocs = defineTool({
 	run: ({ query, k }) => search(index, query, k)
 });
 
-export const tools: Tool[] = [searchDocs, calculator];
+const DAY_MS = 86400000;
+
+// UTC midnight of an ISO date, or NaN when the calendar has no such day.
+function utc(iso: string): number {
+	const [year, month, day] = iso.split('-').map(Number);
+	const time = Date.UTC(year, month - 1, day);
+	return !Number.isNaN(time) && isoDate(time) === iso ? time : NaN;
+}
+
+function isoDate(time: number): string {
+	return new Date(time).toISOString().slice(0, 10);
+}
+
+const date = z
+	.string()
+	.regex(/^\d{4}-\d{2}-\d{2}$/, 'expected a date as YYYY-MM-DD')
+	.refine((iso) => !Number.isNaN(utc(iso)), 'not a real calendar date');
+
+export const dateMath = defineTool({
+	name: 'date_math',
+	description: 'Count the days between two dates, or add days to a date. Dates are YYYY-MM-DD.',
+	schema: z.discriminatedUnion('op', [
+		z.strictObject({ op: z.literal('diff_days'), from: date, to: date }),
+		z.strictObject({
+			op: z.literal('add_days'),
+			date,
+			days: z.number().int().min(-36500).max(36500)
+		})
+	]),
+	run: (args) =>
+		args.op === 'diff_days'
+			? (utc(args.to) - utc(args.from)) / DAY_MS
+			: isoDate(utc(args.date) + args.days * DAY_MS)
+});
+
+export const tools: Tool[] = [searchDocs, calculator, dateMath];

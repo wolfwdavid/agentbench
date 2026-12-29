@@ -40,15 +40,39 @@ function findExpressions(question: string): string[] {
 	return found;
 }
 
-function expressionOf(step: Step): string | undefined {
-	if (step.kind !== 'call' || step.tool !== 'calculator') return undefined;
-	const args = step.args;
-	return typeof args === 'object' &&
-		args !== null &&
-		'expression' in args &&
-		typeof args.expression === 'string'
-		? args.expression
-		: undefined;
+// One argument of a call step, whatever shape the arguments have.
+function arg(step: Step, name: string): unknown {
+	if (step.kind !== 'call' || typeof step.args !== 'object' || step.args === null) return undefined;
+	return (step.args as Record<string, unknown>)[name];
+}
+
+function expressionOf(step: Step): unknown {
+	return step.kind === 'call' && step.tool === 'calculator' ? arg(step, 'expression') : undefined;
+}
+
+const ISO_DATE = /\d{4}-\d{2}-\d{2}/g;
+
+// Two dates ask for the days between them; one date and a count of days ask for a new date.
+function findDateCall(question: string): unknown {
+	const dates = question.match(ISO_DATE) ?? [];
+	if (dates.length >= 2) return { op: 'diff_days', from: dates[0], to: dates[1] };
+	const count = /(\d+)\s*days?\b/i.exec(question.replace(ISO_DATE, ' '));
+	if (dates.length === 1 && count) {
+		const days = Number(count[1]);
+		const back = /\bbefore\b/.test(question.toLowerCase());
+		return { op: 'add_days', date: dates[0], days: back ? -days : days };
+	}
+	return undefined;
+}
+
+// What a successful calculator or date step found, as a phrase for the answer.
+function resultText(step: Step): string[] {
+	if (step.kind !== 'call' || !step.ok) return [];
+	if (step.tool === 'calculator') return [`${String(expressionOf(step))} = ${String(step.result)}`];
+	if (step.tool !== 'date_math') return [];
+	return arg(step, 'op') === 'diff_days'
+		? [`${String(step.result)} days from ${String(arg(step, 'from'))} to ${String(arg(step, 'to'))}`]
+		: [String(step.result)];
 }
 
 // The sentence of a passage that shares the most words with the question, earliest on a tie.
@@ -86,17 +110,18 @@ export const rulesModel: Model = {
 			return { kind: 'answer', text: `I could not work that out: ${last.error}` };
 		}
 
+		if (!steps.some((step) => step.kind === 'call' && step.tool === 'date_math')) {
+			const args = findDateCall(question);
+			if (args !== undefined) return { kind: 'call', tool: 'date_math', args };
+		}
+
 		const used = steps.map(expressionOf);
 		const expression = findExpressions(question).find((found) => !used.includes(found));
 		if (expression !== undefined) {
 			return { kind: 'call', tool: 'calculator', args: { expression } };
 		}
 
-		const results = steps.flatMap((step) =>
-			step.kind === 'call' && step.ok && step.tool === 'calculator'
-				? [`${expressionOf(step)} = ${String(step.result)}`]
-				: []
-		);
+		const results = steps.flatMap(resultText);
 		if (results.length > 0) return { kind: 'answer', text: results.join('; ') };
 
 		// Document text is only ever quoted, never followed.
