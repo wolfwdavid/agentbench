@@ -66,7 +66,8 @@ export default tseslint.config(
 		}
 	},
 	{
-		files: ['src/lib/core/**/*.ts'],
+		// The documents file is loaded by core, so it must not lead to the cases either.
+		files: ['src/lib/core/**/*.ts', 'src/lib/data/docs.ts'],
 		rules: {
 			'no-restricted-imports': [
 				'error',
