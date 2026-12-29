@@ -70,6 +70,22 @@ test('shows a failed tool call as an error step and carries on', async ({ page }
 	await expect(page.locator('main')).toContainText('Stopped: the agent gave an answer.');
 });
 
+test('shows the passages retrieved for a document question', async ({ page }) => {
+	await page.goto('./');
+	await ask(page, 'How long can I borrow a DVD?');
+	await expect(page.getByRole('status')).toContainText('Run finished.');
+	const steps = page.getByRole('list', { name: 'Agent steps' }).locator('> li');
+	await expect(steps).toHaveCount(2);
+	await expect(steps.nth(0)).toContainText('search_docs');
+	await expect(steps.nth(0)).toContainText('Passages retrieved');
+	const passages = steps.nth(0).getByRole('listitem');
+	await expect(passages).toHaveCount(3);
+	await expect(passages.nth(0)).toContainText('doc-02');
+	await expect(passages.nth(0)).toContainText('score');
+	await expect(steps.nth(1)).toContainText('7 days');
+	await expect(steps.nth(1)).toContainText('doc-02');
+});
+
 test('gives the same trace for the same question', async ({ page }) => {
 	const list = page.getByRole('list', { name: 'Agent steps' });
 	const trace = async () => {

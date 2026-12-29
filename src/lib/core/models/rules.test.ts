@@ -77,8 +77,36 @@ describe('rulesModel', () => {
 		}
 	);
 
-	it('says so when no rule applies', async () => {
-		const trace = await run('Hello there');
-		expect(trace.steps).toEqual([{ kind: 'answer', text: 'I have no rule for that question.' }]);
+	it('searches the documents and quotes the best sentence with its source', async () => {
+		const trace = await run('How long can I borrow a DVD?');
+		expect(trace.steps[0]).toMatchObject({
+			kind: 'call',
+			tool: 'search_docs',
+			args: { query: 'How long can I borrow a DVD?', k: 3 },
+			ok: true
+		});
+		expect(trace.steps[1]).toMatchObject({
+			kind: 'answer',
+			text: expect.stringMatching(/7 days.*\(source: doc-02\)$/)
+		});
+		expect(trace.stop).toBe('answer');
+	});
+
+	it.each(['Tell me about zeppelins', 'Hello there'])(
+		'says so when the documents have nothing for "%s"',
+		async (question) => {
+			const trace = await run(question);
+			expect(trace.steps).toEqual([
+				{ kind: 'call', tool: 'search_docs', args: { query: question, k: 3 }, ok: true, result: [] },
+				{ kind: 'answer', text: 'I could not find that in the documents.' }
+			]);
+		}
+	);
+
+	it('does not search for an arithmetic question', async () => {
+		const trace = await run('What is 12 * (3 + 4)?');
+		expect(trace.steps.some((step) => step.kind === 'call' && step.tool === 'search_docs')).toBe(
+			false
+		);
 	});
 });
