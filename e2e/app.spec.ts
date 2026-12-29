@@ -58,6 +58,10 @@ const message = (content: unknown[], stop_reason: string): Reply => ({
 	body: { type: 'message', role: 'assistant', content, stop_reason }
 });
 const says = (text: string) => message([{ type: 'text', text }], 'end_turn');
+const fails = (status: number, text: string): Reply => ({
+	status,
+	body: { type: 'error', error: { type: 'some_error', message: text } }
+});
 const CALCULATOR_CALL = [
 	{ type: 'tool_use', id: 'toolu_test_1', name: 'calculator', input: { expression: '6 * 7' } }
 ];
@@ -103,6 +107,17 @@ function providerOnly() {
 	for (const url of offOriginRequests) expect(url).toBe(PROVIDER);
 	offOriginRequests = [];
 }
+
+// A failed provider reply is expected in some tests: the browser reports it, nothing else may fail.
+function expectProviderFailuresOnly(statuses: number[]) {
+	expect(failedResponses).toEqual(statuses.map((status) => `${status} ${PROVIDER}`));
+	for (const line of consoleErrors) expect(line).toContain('Failed to load resource');
+	failedResponses = [];
+	consoleErrors = [];
+}
+
+const modelSelect = (page: Page) => page.getByLabel('Model', { exact: true });
+const keyField = (page: Page) => page.getByLabel('Anthropic API key', { exact: true });
 
 async function chooseModel(page: Page, model: string, key = KEY) {
 	const details = page.locator('details', { hasText: 'Real model (optional)' });
@@ -487,5 +502,160 @@ test('answers a question with a real model (simulated provider)', async ({ page 
 		tool_use_id: 'toolu_test_1',
 		content: '42'
 	});
+	providerOnly();
+});
+
+test('keeps the key out of storage, the URL and the page', async ({ page }) => {
+	const requests: { url: string; key: string | undefined; data: string }[] = [];
+	page.on('request', (request) =>
+		requests.push({
+			url: request.url(),
+			key: request.headers()['x-api-key'],
+			data: request.postData() ?? ''
+		})
+	);
+	const sent = await mockProvider(page, sixTimesSeven);
+	await page.goto('./');
+	await page.locator('form[data-ready]').waitFor();
+	await chooseModel(page, 'claude-haiku-5-5');
+	await ask(page, 'What is 6 times 7?');
+	await expect(page.getByRole('status')).toContainText('Run finished.');
+	expect(sent).toHaveLength(2);
+
+	expect(
+		await page.evaluate(() => [localStorage.length, sessionStorage.length, document.cookie])
+	).toEqual([0, 0, '']);
+	expect(page.url()).not.toContain(KEY);
+	expect(await page.locator('main').innerText()).not.toContain(KEY);
+	expect(await page.locator('main').innerHTML()).not.toContain(KEY);
+	await expect(keyField(page)).toHaveAttribute('type', 'password');
+	await expect(keyField(page)).toHaveAttribute('autocomplete', 'off');
+	expect(await keyField(page).evaluate((field) => field.closest('form') === null)).toBe(true);
+	expect(await keyField(page).getAttribute('name')).toBeNull();
+
+	expect(requests.filter((request) => request.key !== undefined)).toHaveLength(2);
+	for (const request of requests) {
+		if (request.key !== undefined) expect(request.url).toBe(PROVIDER);
+		expect(request.url).not.toContain(KEY);
+		expect(request.data).not.toContain(KEY);
+	}
+	providerOnly();
+
+	await page.reload();
+	await page.locator('form[data-ready]').waitFor();
+	await expect(keyField(page)).toHaveValue('');
+	await expect(modelSelect(page)).toHaveValue('rules');
+	await ask(page, 'What is 2 + 2?');
+	await expect(page.locator('main')).toContainText('Answered by: built-in rule-based policy');
+	expect(sent).toHaveLength(2);
+});
+
+test('keeps the key when moving between pages without a reload', async ({ page }) => {
+	const sent = await mockProvider(page, sixTimesSeven);
+	await page.goto('./');
+	await page.locator('form[data-ready]').waitFor();
+	await chooseModel(page, 'claude-sonnet-5-6');
+	await page.getByRole('link', { name: 'Evaluation', exact: true }).click();
+	await expect(page.getByRole('heading', { level: 1 })).toHaveText('Evaluation suite');
+	await page.getByText('Real model (optional)').click();
+	await expect(modelSelect(page)).toHaveValue('claude-sonnet-5-6');
+	await expect(keyField(page)).toHaveValue(KEY);
+	expect(sent).toHaveLength(0);
+	providerOnly();
+});
+
+test('shows a provider error in plain words and in the trace', async ({ page }) => {
+	let mode: 'key' | 'rate' | 'down' = 'key';
+	const sent = await mockProvider(page, () =>
+		mode === 'down' ? 'abort' : mode === 'key' ? fails(401, 'invalid x-api-key') : fails(429, 'slow')
+	);
+	await page.goto('./');
+	await page.locator('form[data-ready]').waitFor();
+	await chooseModel(page, 'claude-haiku-5-5');
+	const status = page.getByRole('status');
+	// The sentence right after the list of steps, apart from the status region.
+	const traceLine = page
+		.getByRole('list', { name: 'Agent steps' })
+		.locator('xpath=following-sibling::p[1]');
+
+	const rejected =
+		'Stopped: the model failed. The provider rejected the key (401). Check that it was pasted in full and has not been revoked.';
+	await ask(page, 'What is 6 times 7?');
+	await expect(status).toHaveText(`Run finished. ${rejected}`);
+	await expect(traceLine).toHaveText(rejected);
+	expect(sent).toHaveLength(1);
+
+	mode = 'rate';
+	const limited =
+		'Stopped: the model failed. The provider is rate limiting this key, or its spend cap is reached (429). Wait and try again.';
+	await ask(page, 'What is 6 times 7?');
+	await expect(status).toHaveText(`Run finished. ${limited}`);
+	await expect(traceLine).toHaveText(limited);
+	// One retry, no more.
+	expect(sent).toHaveLength(3);
+
+	mode = 'down';
+	const unreachable =
+		'Stopped: the model failed. Could not reach the provider. The network is down or the browser blocked the request.';
+	await ask(page, 'What is 6 times 7?');
+	await expect(status).toHaveText(`Run finished. ${unreachable}`);
+	await expect(traceLine).toHaveText(unreachable);
+	expect(sent).toHaveLength(4);
+	expect(await page.locator('main').innerText()).not.toContain(KEY);
+
+	// The page still works.
+	await modelSelect(page).selectOption('rules');
+	await ask(page, 'What is 2 + 2?');
+	await expect(status).toHaveText('Run finished. Stopped: the agent gave an answer.');
+	await expect(
+		page.getByRole('list', { name: 'Agent steps' }).getByRole('listitem').last()
+	).toContainText('2 + 2 = 4');
+	expect(sent).toHaveLength(4);
+
+	expectProviderFailuresOnly([401, 429, 429]);
+	providerOnly();
+});
+
+test('asks for the key before sending anything', async ({ page }) => {
+	const sent = await mockProvider(page, sixTimesSeven);
+	await page.goto('./');
+	await page.locator('form[data-ready]').waitFor();
+	await chooseModel(page, 'claude-haiku-5-5', '   ');
+	await ask(page, 'What is 6 times 7?');
+	await expect(page.getByRole('status')).toHaveText('Enter your Anthropic API key first.');
+	await expect(page.getByRole('button', { name: 'Ask', exact: true })).toBeVisible();
+	await expect(page.getByRole('list', { name: 'Agent steps' }).getByRole('listitem')).toHaveCount(0);
+	expect(sent).toHaveLength(0);
+	providerOnly();
+});
+
+test('allows connections to the provider and nowhere else', async ({ page }) => {
+	// If the policy ever let this through, it still must not reach the network.
+	await page.route('https://example.com/**', (route) => route.abort());
+	for (const path of ['./', './eval']) {
+		await page.goto(path);
+		const policy =
+			(await page
+				.locator('meta[http-equiv="content-security-policy"]')
+				.getAttribute('content')) ?? '';
+		expect(policy).toMatch(/connect-src 'self' https:\/\/api\.anthropic\.com(;|$)/);
+		expect(policy.match(/https?:\/\/[^\s;]+/g)).toEqual(['https://api.anthropic.com']);
+		expect(policy).not.toContain('*');
+		expect(policy).not.toContain('unsafe-inline');
+	}
+	const outcome = await page.evaluate(() =>
+		fetch('https://example.com/').then(
+			() => 'sent',
+			() => 'blocked'
+		)
+	);
+	expect(outcome).toBe('blocked');
+	expect(consoleErrors.length).toBeGreaterThan(0);
+	for (const line of consoleErrors) expect(line).toContain('Content Security Policy');
+	consoleErrors = [];
+	// A blocked request may or may not be reported by the browser.
+	expect(offOriginRequests.length).toBeLessThanOrEqual(1);
+	for (const url of offOriginRequests) expect(url).toBe('https://example.com/');
+	offOriginRequests = [];
 	providerOnly();
 });
