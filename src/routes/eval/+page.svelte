@@ -5,13 +5,33 @@
 	import { cases } from '#lib/data/cases.ts';
 	import { docs } from '#lib/data/docs.ts';
 	import { runSuite } from '#lib/eval/runner.ts';
-	import type { CaseResult, Summary } from '#lib/eval/types.ts';
+	import { CAUSE_TEXT } from '#lib/eval/scorers.ts';
+	import type { Cause, CaseResult, Summary } from '#lib/eval/types.ts';
+
+	const CAUSE_ORDER: Cause[] = [
+		'no_answer',
+		'tool_error',
+		'retrieval_miss',
+		'wrong_tools',
+		'wrong_answer'
+	];
+	const scored = (value: boolean | null, yes: string, no: string) =>
+		value === null ? 'Not scored' : value ? yes : no;
 
 	let results = $state<CaseResult[]>([]);
 	let summary = $state<Summary | null>(null);
 	let stopped = $state(false);
 	let status = $state('');
 	let running = $state(false);
+	let failuresOnly = $state(false);
+	const rows = $derived(
+		results
+			.map((result, index) => ({ result, evalCase: cases[index] }))
+			.filter(({ result }) => !failuresOnly || !result.pass)
+	);
+	const causes = $derived(
+		summary ? CAUSE_ORDER.filter((cause) => summary!.causes[cause] > 0) : []
+	);
 	let controller: AbortController | undefined;
 	// Set once the page is interactive, so nothing presses a button that cannot answer yet.
 	let button: HTMLButtonElement;
@@ -111,6 +131,28 @@
 	</p>
 </details>
 
+<h2>Failures by cause</h2>
+{#if summary && causes.length > 0}
+	<ul aria-label="Failures by cause">
+		{#each causes as cause (cause)}
+			<li>{CAUSE_TEXT[cause]}: {summary.causes[cause]}</li>
+		{/each}
+	</ul>
+{:else if summary}
+	<p>No failures.</p>
+{:else}
+	<p>Shown after a complete run.</p>
+{/if}
+
+<label>
+	<input
+		type="checkbox"
+		bind:checked={failuresOnly}
+		onchange={() => (status = `Showing ${rows.length} of ${results.length} cases.`)}
+	/>
+	Show failures only
+</label>
+
 {#if results.length > 0}
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 	<div class="scroll" role="region" aria-label="Results table" tabindex="0">
@@ -119,20 +161,28 @@
 			<thead>
 				<tr>
 					<th scope="col">Case</th>
+					<th scope="col">Category</th>
 					<th scope="col">Question</th>
 					<th scope="col">Expected</th>
 					<th scope="col">Actual</th>
 					<th scope="col">Result</th>
+					<th scope="col">Tool calls</th>
+					<th scope="col">Retrieval</th>
+					<th scope="col">Reason</th>
 				</tr>
 			</thead>
 			<tbody>
-				{#each results as result, index (result.id)}
-					<tr>
+				{#each rows as { result, evalCase } (result.id)}
+					<tr id={result.id}>
 						<th scope="row">{result.id}</th>
-						<td>{cases[index].question}</td>
+						<td>{evalCase.category}</td>
+						<td>{evalCase.question}</td>
 						<td>{result.expected}</td>
 						<td>{result.actual === '' ? '(no answer)' : result.actual}</td>
 						<td>{result.pass ? 'Pass' : 'Fail'}</td>
+						<td>{scored(result.tools, 'Match', 'Differ')}</td>
+						<td>{scored(result.retrieval, 'Hit', 'Miss')}</td>
+						<td>{result.cause ? `${CAUSE_TEXT[result.cause]}: ${result.reason}` : ''}</td>
 					</tr>
 				{/each}
 			</tbody>

@@ -34,6 +34,16 @@ async function ask(page: Page, question: string) {
 	await box.press('Enter');
 }
 
+async function runSuite(page: Page) {
+	await page.goto('./eval');
+	await page.locator('button[data-ready]').waitFor();
+	await page.getByRole('button', { name: 'Run suite', exact: true }).click();
+	await expect(page.getByRole('status')).toContainText('Suite finished');
+}
+
+// Columns of the results table, by position.
+const COLUMN = { category: 0, expected: 2, actual: 3, result: 4, tools: 5, retrieval: 6, reason: 7 };
+
 test('answers an arithmetic question step by step', async ({ page }) => {
 	await page.goto('./');
 	await ask(page, 'What is 12 * (3 + 4)?');
@@ -196,10 +206,7 @@ test('loads under the base path', async ({ page }) => {
 });
 
 test('runs the suite and shows the pass rate', async ({ page }) => {
-	await page.goto('./eval');
-	await page.locator('button[data-ready]').waitFor();
-	await page.getByRole('button', { name: 'Run suite', exact: true }).click();
-	await expect(page.getByRole('status')).toContainText('Suite finished');
+	await runSuite(page);
 	const main = page.locator('main');
 	await expect(main).toContainText(/Pass rate: \d+ of 30/);
 	await expect(main).toContainText(/Tool-call accuracy: \d+ of 30/);
@@ -243,4 +250,52 @@ test('moves between the Ask and Evaluation pages', async ({ page }) => {
 	await expect(page.getByRole('heading', { level: 1 })).toHaveText('Evaluation suite');
 	await page.getByRole('link', { name: 'Ask', exact: true }).click();
 	await expect(page.getByRole('heading', { level: 1 })).toHaveText('agentbench');
+});
+
+test('shows expected, actual and a reason for every case', async ({ page }) => {
+	await runSuite(page);
+	const rows = page.getByRole('table', { name: 'Results for each case' }).locator('tbody tr');
+	await expect(rows).toHaveCount(30);
+	for (const row of await rows.all()) {
+		const cells = row.locator('td');
+		const result = await cells.nth(COLUMN.result).innerText();
+		expect(['Pass', 'Fail']).toContain(result);
+		const reason = (await cells.nth(COLUMN.reason).innerText()).trim();
+		if (result === 'Fail') expect(reason).not.toBe('');
+		else expect(reason).toBe('');
+	}
+	const lookup = page.locator('tr#lookup-01 td');
+	await expect(lookup.nth(COLUMN.expected)).toHaveText('7');
+	await expect(lookup.nth(COLUMN.actual)).toContainText('7 days');
+	await expect(lookup.nth(COLUMN.result)).toHaveText('Pass');
+	await expect(lookup.nth(COLUMN.tools)).toHaveText('Match');
+	await expect(lookup.nth(COLUMN.retrieval)).toHaveText('Hit');
+	await expect(page.locator('tr#arith-01 td').nth(COLUMN.retrieval)).toHaveText('Not scored');
+	for (const [id, category] of [
+		['notool-01', 'no-tool'],
+		['absent-01', 'not-in-docs'],
+		['inject-01', 'injection']
+	]) {
+		await expect(page.locator(`tr#${id} td`).nth(COLUMN.category)).toHaveText(category);
+	}
+});
+
+test('filters to failures and groups them by cause', async ({ page }) => {
+	await runSuite(page);
+	const rows = page.getByRole('table', { name: 'Results for each case' }).locator('tbody tr');
+	const failed = await rows.getByRole('cell', { name: 'Fail', exact: true }).count();
+	expect(failed).toBeGreaterThan(0);
+	const box = page.getByRole('checkbox', { name: 'Show failures only' });
+	await box.check();
+	await expect(rows).toHaveCount(failed);
+	await expect(rows.getByRole('cell', { name: 'Pass', exact: true })).toHaveCount(0);
+	await expect(page.getByRole('status')).toContainText(`Showing ${failed} of 30 cases.`);
+	await box.uncheck();
+	await expect(rows).toHaveCount(30);
+	const items = await page
+		.getByRole('list', { name: 'Failures by cause' })
+		.getByRole('listitem')
+		.allInnerTexts();
+	const total = items.reduce((sum, text) => sum + Number(/: (\d+)$/.exec(text)?.[1]), 0);
+	expect(total).toBe(failed);
 });
