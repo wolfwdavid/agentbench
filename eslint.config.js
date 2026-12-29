@@ -35,8 +35,8 @@ export default tseslint.config(
 		}
 	},
 	{
-		// Core must give the same result on every engine and every run.
-		files: ['src/lib/core/**/*.ts'],
+		// Core and the scorers must give the same result on every engine and every run.
+		files: ['src/lib/core/**/*.ts', 'src/lib/eval/**/*.ts'],
 		rules: {
 			'no-restricted-properties': [
 				'error',
@@ -62,7 +62,12 @@ export default tseslint.config(
 					selector: 'CallExpression[callee.property.name=/^toLocale/]',
 					message: 'Locale functions differ between machines.'
 				}
-			],
+			]
+		}
+	},
+	{
+		files: ['src/lib/core/**/*.ts'],
+		rules: {
 			'no-restricted-imports': [
 				'error',
 				{
