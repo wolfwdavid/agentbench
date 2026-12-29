@@ -43,6 +43,80 @@ async function runSuite(page: Page) {
 	await expect(page.getByRole('status')).toContainText('Suite finished');
 }
 
+// Not a key: no test holds or sends a real one, and the provider is always simulated.
+const KEY = 'test-key-not-real-123';
+const PROVIDER = 'https://api.anthropic.com/v1/messages';
+
+type Sent = {
+	url: string;
+	headers: Record<string, string>;
+	body: { messages: { role: string; content: unknown }[]; [key: string]: unknown };
+};
+type Reply = { status?: number; headers?: Record<string, string>; body: unknown } | 'abort';
+
+const message = (content: unknown[], stop_reason: string): Reply => ({
+	body: { type: 'message', role: 'assistant', content, stop_reason }
+});
+const says = (text: string) => message([{ type: 'text', text }], 'end_turn');
+const fails = (status: number, text: string): Reply => ({
+	status,
+	body: { type: 'error', error: { type: 'some_error', message: text } }
+});
+const CALCULATOR_CALL = [
+	{ type: 'tool_use', id: 'toolu_test_1', name: 'calculator', input: { expression: '6 * 7' } }
+];
+// The provider's two replies to "What is 6 times 7?": a calculator call, then the answer.
+const sixTimesSeven = (_body: unknown, index: number) =>
+	index === 0 ? message(CALCULATOR_CALL, 'tool_use') : says('6 times 7 is 42');
+
+// Stands in for the provider: no request to it ever leaves the browser. Returns what was sent.
+async function mockProvider(page: Page, reply: (body: Sent['body'], index: number) => Reply) {
+	const sent: Sent[] = [];
+	await page.route('https://api.anthropic.com/**', async (route) => {
+		const request = route.request();
+		if (request.method() === 'OPTIONS') {
+			await route.fulfill({
+				status: 204,
+				headers: {
+					'access-control-allow-origin': '*',
+					'access-control-allow-headers': '*',
+					'access-control-allow-methods': 'POST, OPTIONS'
+				}
+			});
+			return;
+		}
+		const body = request.postDataJSON() as Sent['body'];
+		sent.push({ url: request.url(), headers: request.headers(), body });
+		const answer = reply(body, sent.length - 1);
+		if (answer === 'abort') {
+			await route.abort();
+			return;
+		}
+		await route.fulfill({
+			status: answer.status ?? 200,
+			contentType: 'application/json',
+			headers: { 'access-control-allow-origin': '*', ...answer.headers },
+			body: JSON.stringify(answer.body)
+		});
+	});
+	return sent;
+}
+
+// Ends every real-model test: the provider is the only place off the origin a request went.
+function providerOnly() {
+	for (const url of offOriginRequests) expect(url).toBe(PROVIDER);
+	offOriginRequests = [];
+}
+
+async function chooseModel(page: Page, model: string, key = KEY) {
+	const details = page.locator('details', { hasText: 'Real model (optional)' });
+	if ((await details.getAttribute('open')) === null) {
+		await details.locator('summary').click();
+	}
+	await page.getByLabel('Model', { exact: true }).selectOption(model);
+	await page.getByLabel('Anthropic API key', { exact: true }).fill(key);
+}
+
 // Columns of the results table, by position.
 const COLUMN = { category: 0, expected: 2, actual: 3, result: 4, tools: 5, retrieval: 6, reason: 7 };
 
@@ -382,4 +456,40 @@ test('matches the committed results file', async ({ page }) => {
 			entry.pass ? 'Pass' : 'Fail'
 		);
 	}
+});
+
+test('answers a question with a real model (simulated provider)', async ({ page }) => {
+	const sent = await mockProvider(page, sixTimesSeven);
+	await page.goto('./');
+	await page.locator('form[data-ready]').waitFor();
+	await chooseModel(page, 'claude-haiku-5-5');
+	await ask(page, 'What is 6 times 7?');
+	await expect(page.getByRole('status')).toHaveText(
+		'Run finished. Stopped: the agent gave an answer.'
+	);
+	const items = page.getByRole('list', { name: 'Agent steps' }).getByRole('listitem');
+	await expect(items).toHaveCount(2);
+	await expect(items.nth(0)).toContainText('calculator');
+	await expect(items.nth(0)).toContainText('6 * 7');
+	await expect(items.nth(0)).toContainText('42');
+	await expect(items.nth(1)).toHaveText('Answer: 6 times 7 is 42');
+	await expect(page.locator('main')).toContainText('Answered by: real model claude-haiku-5-5');
+
+	expect(sent).toHaveLength(2);
+	expect(sent[0].url).toBe(PROVIDER);
+	expect(sent[0].headers['x-api-key']).toBe(KEY);
+	expect(sent[0].headers['anthropic-version']).toBe('2026-10-21');
+	expect(sent[0].headers['anthropic-dangerous-direct-browser-access']).toBe('true');
+	expect(sent[0].body.model).toBe('claude-haiku-5-5');
+	expect(sent[0].body.tools).toHaveLength(3);
+	expect(sent[0].body).not.toHaveProperty('temperature');
+	expect(sent[0].body.messages).toEqual([{ role: 'user', content: 'What is 6 times 7?' }]);
+	expect(sent[1].body.messages).toHaveLength(3);
+	expect(sent[1].body.messages[1]).toEqual({ role: 'assistant', content: CALCULATOR_CALL });
+	expect((sent[1].body.messages[2].content as unknown[])[0]).toEqual({
+		type: 'tool_result',
+		tool_use_id: 'toolu_test_1',
+		content: '42'
+	});
+	providerOnly();
 });

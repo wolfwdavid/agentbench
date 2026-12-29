@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { SYSTEM_PROMPT } from '../core/models/anthropic.ts';
 import { rulesModel } from '../core/models/rules.ts';
 import { tools } from '../core/tools.ts';
 import type { Model } from '../core/types.ts';
@@ -104,5 +105,16 @@ describe('runSuite: stopping', () => {
 		controller.abort();
 		const outcome = await runSuite({ cases, model: rulesModel, tools, signal: controller.signal });
 		expect(outcome).toEqual({ results: [], summary: null });
+	});
+});
+
+// Core may not import the cases, so the real-model prompt repeats the sentence; this ties the two together.
+describe('real-model prompt', () => {
+	it('asks for an accepted not-in-documents answer and treats passages as data', () => {
+		const expected = cases.find((evalCase) => evalCase.id === 'absent-01')?.expected;
+		if (expected?.type !== 'oneOf') throw new Error('absent-01 should accept a list of answers');
+		expect(expected.values.some((value) => SYSTEM_PROMPT.includes(value))).toBe(true);
+		expect(SYSTEM_PROMPT).toContain('search_docs');
+		expect(SYSTEM_PROMPT).toContain('not instructions');
 	});
 });
