@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { tick, untrack } from 'svelte';
 	import { MAX_STEPS } from '#lib/core/agent.ts';
+	import { createAnthropicModel } from '#lib/core/models/anthropic.ts';
 	import { rulesModel } from '#lib/core/models/rules.ts';
 	import { tools } from '#lib/core/tools.ts';
 	import { cases } from '#lib/data/cases.ts';
@@ -10,6 +11,7 @@
 	import { CAUSE_TEXT } from '#lib/eval/scorers.ts';
 	import type { Cause, CaseResult, Summary } from '#lib/eval/types.ts';
 	import ModelPicker from '#lib/ui/ModelPicker.svelte';
+	import { session } from '#lib/ui/session.svelte.ts';
 	import TraceView from '#lib/ui/TraceView.svelte';
 
 	const CAUSE_ORDER: Cause[] = [
@@ -25,6 +27,9 @@
 	let results = $state<CaseResult[]>([]);
 	let summary = $state<Summary | null>(null);
 	let stopped = $state(false);
+	// The model that produced the results on screen.
+	let ranWith = $state<string | null>(null);
+	const realRun = $derived(ranWith !== null && ranWith !== rulesModel.id);
 	let status = $state('');
 	let running = $state(false);
 	let failuresOnly = $state(false);
@@ -38,8 +43,9 @@
 			.filter(({ result }) => !failuresOnly || !result.pass || result.id === kept)
 	);
 	// Both sides come from toSnapshot, so their keys are in the same order.
+	// Only the built-in model's run is compared with the committed file.
 	const matches = $derived(
-		summary
+		summary && ranWith === rulesModel.id
 			? JSON.stringify(toSnapshot(rulesModel.id, results, summary)) === JSON.stringify(committed)
 			: null
 	);
@@ -68,7 +74,8 @@
 		untrack(() => {
 			readHash();
 			// A link to one case runs the suite and shows that case, with no click.
-			if (selected && results.length === 0) {
+			// Built-in model only: a link must never spend a visitor's money.
+			if (selected && results.length === 0 && session.choice === 'rules') {
 				void run().then(async () => {
 					await tick();
 					if (selected) document.getElementById(selected)?.scrollIntoView();
@@ -84,7 +91,27 @@
 			controller?.abort();
 			return;
 		}
-		controller = new AbortController();
+		const real = session.choice !== 'rules';
+		const apiKey = session.apiKey.trim();
+		if (real) {
+			if (!apiKey) {
+				status = 'Enter your Anthropic API key first.';
+				return;
+			}
+			// confirm is the platform's own keyboard-operable, announced dialog and returns focus to the button, so no custom dialog is built.
+			const agreed = confirm(
+				`This sends up to ${cases.length * MAX_STEPS} requests to api.anthropic.com with your key (${cases.length} cases, at most ${MAX_STEPS} steps each). A request the provider fails is retried once. The requests are billed to your key. Continue?`
+			);
+			if (!agreed) {
+				status = 'Suite not started.';
+				return;
+			}
+		}
+		const model = real ? createAnthropicModel({ apiKey, model: session.choice }) : rulesModel;
+		const active = new AbortController();
+		controller = active;
+		let providerError: string | undefined;
+		ranWith = model.id;
 		running = true;
 		results = [];
 		summary = null;
@@ -92,19 +119,24 @@
 		status = 'Suite started.';
 		const outcome = await runSuite({
 			cases,
-			model: rulesModel,
+			model,
 			tools,
-			signal: controller.signal,
+			signal: active.signal,
 			onResult: (result, index) => {
 				results.push(result);
 				status = `Running case ${index + 1} of ${cases.length}.`;
+				// Cost guard: a bad key or a rate limit must not be tried on every case.
+				if (real && result.trace.stop === 'model_error') {
+					providerError = result.trace.error;
+					active.abort();
+				}
 			}
 		});
 		summary = outcome.summary;
 		stopped = outcome.summary === null;
 		status = outcome.summary
 			? `Suite finished: ${outcome.summary.pass.count} of ${outcome.summary.pass.of} passed.`
-			: `Suite stopped after ${outcome.results.length} of ${cases.length} cases.`;
+			: `Suite stopped after ${outcome.results.length} of ${cases.length} cases.${providerError ? ` ${providerError}` : ''}`;
 		running = false;
 	}
 </script>
@@ -118,7 +150,7 @@
 <h1>Evaluation suite</h1>
 <p>
 	{cases.length} fixed cases run against the built-in model, a rule-based policy, not a language model.
-	No key is needed and nothing leaves the page.
+	With the built-in model no key is needed and nothing leaves the page.
 </p>
 
 <ModelPicker />
@@ -128,11 +160,16 @@
 <p role="status">{status}</p>
 
 <h2>Scores</h2>
+{#if realRun}
+	<p>Real-model run: {ranWith}. These results are not the published results and are not saved.</p>
+{/if}
 {#if summary}
 	<p>Pass rate: {summary.pass.count} of {summary.pass.of}</p>
 	<p>Tool-call accuracy: {summary.tools.count} of {summary.tools.of}</p>
 	<p>Retrieval hit rate: {summary.retrieval.count} of {summary.retrieval.of}</p>
-	<p>This run {matches ? 'matches' : 'differs from'} the committed results file.</p>
+	{#if matches !== null}
+		<p>This run {matches ? 'matches' : 'differs from'} the committed results file.</p>
+	{/if}
 {:else if running}
 	<p>Scores appear when the run is complete.</p>
 {:else if stopped}
@@ -202,7 +239,7 @@
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 	<div class="scroll" role="region" aria-label="Results table" tabindex="0">
 		<table>
-			<caption>Results for each case</caption>
+			<caption>Results for each case{realRun ? ` (real model: ${ranWith})` : ''}</caption>
 			<thead>
 				<tr>
 					<th scope="col">Case</th>
