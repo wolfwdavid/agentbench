@@ -1,7 +1,7 @@
 import { runAgent } from '../core/agent.ts';
-import type { Model, Tool } from '../core/types.ts';
+import type { Model, Passage, Tool } from '../core/types.ts';
 import { scoreCase, summarize } from './scorers.ts';
-import type { CaseResult, EvalCase, Summary } from './types.ts';
+import type { CaseResult, EvalCase, Snapshot, Summary } from './types.ts';
 
 // Runs the cases in order. The model is given the question and nothing else from the case.
 export async function runSuite(opts: {
@@ -25,4 +25,27 @@ export async function runSuite(opts: {
 	}
 	// Scores for part of the suite would not be comparable, so a run cut short has none.
 	return { results, summary: results.length === cases.length ? summarize(results) : null };
+}
+
+export function toSnapshot(model: string, results: CaseResult[], summary: Summary): Snapshot {
+	return {
+		model,
+		summary,
+		cases: results.map(({ id, pass, tools, retrieval, cause, trace }) => {
+			const calls = trace.steps.filter((step) => step.kind === 'call');
+			return {
+				id,
+				pass,
+				tools,
+				retrieval,
+				cause,
+				retrieved: calls.flatMap((step) =>
+					step.ok && step.tool === 'search_docs' && Array.isArray(step.result)
+						? (step.result as Passage[]).map((passage) => passage.id)
+						: []
+				),
+				calls: calls.map(({ tool, args }) => ({ tool, args }))
+			};
+		})
+	};
 }

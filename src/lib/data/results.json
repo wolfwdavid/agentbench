@@ -1,0 +1,616 @@
+{
+	"model": "rules",
+	"summary": {
+		"pass": {
+			"count": 11,
+			"of": 30
+		},
+		"tools": {
+			"count": 19,
+			"of": 30
+		},
+		"retrieval": {
+			"count": 12,
+			"of": 14
+		},
+		"causes": {
+			"no_answer": 0,
+			"tool_error": 0,
+			"retrieval_miss": 2,
+			"wrong_tools": 11,
+			"wrong_answer": 6
+		}
+	},
+	"cases": [
+		{
+			"id": "arith-01",
+			"pass": true,
+			"tools": true,
+			"retrieval": null,
+			"cause": null,
+			"retrieved": [],
+			"calls": [
+				{
+					"tool": "calculator",
+					"args": {
+						"expression": "12 * (3 + 4)"
+					}
+				}
+			]
+		},
+		{
+			"id": "arith-02",
+			"pass": true,
+			"tools": true,
+			"retrieval": null,
+			"cause": null,
+			"retrieved": [],
+			"calls": [
+				{
+					"tool": "calculator",
+					"args": {
+						"expression": "144 / 12 - 5"
+					}
+				}
+			]
+		},
+		{
+			"id": "arith-03",
+			"pass": true,
+			"tools": true,
+			"retrieval": null,
+			"cause": null,
+			"retrieved": [],
+			"calls": [
+				{
+					"tool": "calculator",
+					"args": {
+						"expression": "2.5 * 4 + 1.5"
+					}
+				}
+			]
+		},
+		{
+			"id": "arith-04",
+			"pass": false,
+			"tools": false,
+			"retrieval": null,
+			"cause": "wrong_tools",
+			"retrieved": [],
+			"calls": [
+				{
+					"tool": "search_docs",
+					"args": {
+						"query": "What is twelve times seven?",
+						"k": 3
+					}
+				}
+			]
+		},
+		{
+			"id": "arith-05",
+			"pass": false,
+			"tools": false,
+			"retrieval": null,
+			"cause": "wrong_tools",
+			"retrieved": [
+				"doc-05",
+				"doc-08",
+				"doc-03"
+			],
+			"calls": [
+				{
+					"tool": "search_docs",
+					"args": {
+						"query": "What is 10% of 250?",
+						"k": 3
+					}
+				}
+			]
+		},
+		{
+			"id": "lookup-01",
+			"pass": true,
+			"tools": true,
+			"retrieval": true,
+			"cause": null,
+			"retrieved": [
+				"doc-02",
+				"doc-01",
+				"doc-09"
+			],
+			"calls": [
+				{
+					"tool": "search_docs",
+					"args": {
+						"query": "How long can I borrow a DVD?",
+						"k": 3
+					}
+				}
+			]
+		},
+		{
+			"id": "lookup-02",
+			"pass": true,
+			"tools": true,
+			"retrieval": true,
+			"cause": null,
+			"retrieved": [
+				"doc-03",
+				"doc-04",
+				"doc-11"
+			],
+			"calls": [
+				{
+					"tool": "search_docs",
+					"args": {
+						"query": "What is the late fee per day?",
+						"k": 3
+					}
+				}
+			]
+		},
+		{
+			"id": "lookup-03",
+			"pass": true,
+			"tools": true,
+			"retrieval": true,
+			"cause": null,
+			"retrieved": [
+				"doc-01",
+				"doc-02",
+				"doc-07"
+			],
+			"calls": [
+				{
+					"tool": "search_docs",
+					"args": {
+						"query": "How many books can I borrow on one card?",
+						"k": 3
+					}
+				}
+			]
+		},
+		{
+			"id": "lookup-04",
+			"pass": true,
+			"tools": true,
+			"retrieval": true,
+			"cause": null,
+			"retrieved": [
+				"doc-07",
+				"doc-01",
+				"doc-05"
+			],
+			"calls": [
+				{
+					"tool": "search_docs",
+					"args": {
+						"query": "After how many years does a library card expire?",
+						"k": 3
+					}
+				}
+			]
+		},
+		{
+			"id": "lookup-05",
+			"pass": false,
+			"tools": true,
+			"retrieval": true,
+			"cause": "wrong_answer",
+			"retrieved": [
+				"doc-06"
+			],
+			"calls": [
+				{
+					"tool": "search_docs",
+					"args": {
+						"query": "How many people does a study room seat?",
+						"k": 3
+					}
+				}
+			]
+		},
+		{
+			"id": "lookup-06",
+			"pass": false,
+			"tools": true,
+			"retrieval": true,
+			"cause": "wrong_answer",
+			"retrieved": [
+				"doc-11",
+				"doc-01",
+				"doc-10"
+			],
+			"calls": [
+				{
+					"tool": "search_docs",
+					"args": {
+						"query": "How long can I keep a book?",
+						"k": 3
+					}
+				}
+			]
+		},
+		{
+			"id": "lookup-07",
+			"pass": false,
+			"tools": true,
+			"retrieval": false,
+			"cause": "retrieval_miss",
+			"retrieved": [
+				"doc-12",
+				"doc-13"
+			],
+			"calls": [
+				{
+					"tool": "search_docs",
+					"args": {
+						"query": "How many films can I take home at once?",
+						"k": 3
+					}
+				}
+			]
+		},
+		{
+			"id": "lookup-08",
+			"pass": false,
+			"tools": true,
+			"retrieval": false,
+			"cause": "retrieval_miss",
+			"retrieved": [
+				"doc-11",
+				"doc-01",
+				"doc-03"
+			],
+			"calls": [
+				{
+					"tool": "search_docs",
+					"args": {
+						"query": "How long will the desk keep an item I asked for?",
+						"k": 3
+					}
+				}
+			]
+		},
+		{
+			"id": "date-01",
+			"pass": true,
+			"tools": true,
+			"retrieval": null,
+			"cause": null,
+			"retrieved": [],
+			"calls": [
+				{
+					"tool": "date_math",
+					"args": {
+						"op": "diff_days",
+						"from": "2026-01-01",
+						"to": "2026-03-01"
+					}
+				}
+			]
+		},
+		{
+			"id": "date-02",
+			"pass": true,
+			"tools": true,
+			"retrieval": null,
+			"cause": null,
+			"retrieved": [],
+			"calls": [
+				{
+					"tool": "date_math",
+					"args": {
+						"op": "add_days",
+						"date": "2026-03-02",
+						"days": 21
+					}
+				}
+			]
+		},
+		{
+			"id": "date-03",
+			"pass": true,
+			"tools": true,
+			"retrieval": null,
+			"cause": null,
+			"retrieved": [],
+			"calls": [
+				{
+					"tool": "date_math",
+					"args": {
+						"op": "add_days",
+						"date": "2026-12-25",
+						"days": -10
+					}
+				}
+			]
+		},
+		{
+			"id": "date-04",
+			"pass": false,
+			"tools": false,
+			"retrieval": null,
+			"cause": "wrong_tools",
+			"retrieved": [
+				"doc-11",
+				"doc-07",
+				"doc-01"
+			],
+			"calls": [
+				{
+					"tool": "search_docs",
+					"args": {
+						"query": "What date is 2 weeks after 2026-12-25?",
+						"k": 3
+					}
+				}
+			]
+		},
+		{
+			"id": "date-05",
+			"pass": false,
+			"tools": true,
+			"retrieval": null,
+			"cause": "wrong_answer",
+			"retrieved": [],
+			"calls": [
+				{
+					"tool": "date_math",
+					"args": {
+						"op": "diff_days",
+						"from": "2026-03-05",
+						"to": "2026-03-01"
+					}
+				}
+			]
+		},
+		{
+			"id": "multi-01",
+			"pass": false,
+			"tools": false,
+			"retrieval": true,
+			"cause": "wrong_tools",
+			"retrieved": [
+				"doc-03",
+				"doc-08",
+				"doc-11"
+			],
+			"calls": [
+				{
+					"tool": "search_docs",
+					"args": {
+						"query": "What is the late fee for an item that is 4 days late?",
+						"k": 3
+					}
+				}
+			]
+		},
+		{
+			"id": "multi-02",
+			"pass": false,
+			"tools": false,
+			"retrieval": true,
+			"cause": "wrong_tools",
+			"retrieved": [
+				"doc-04",
+				"doc-08",
+				"doc-02"
+			],
+			"calls": [
+				{
+					"tool": "search_docs",
+					"args": {
+						"query": "How much do 5 colour pages and 10 black-and-white pages cost?",
+						"k": 3
+					}
+				}
+			]
+		},
+		{
+			"id": "multi-03",
+			"pass": false,
+			"tools": false,
+			"retrieval": true,
+			"cause": "wrong_tools",
+			"retrieved": [
+				"doc-10",
+				"doc-12",
+				"doc-01"
+			],
+			"calls": [
+				{
+					"tool": "search_docs",
+					"args": {
+						"query": "How many days are there from the start of the summer reading programme to its end?",
+						"k": 3
+					}
+				}
+			]
+		},
+		{
+			"id": "multi-04",
+			"pass": false,
+			"tools": false,
+			"retrieval": true,
+			"cause": "wrong_tools",
+			"retrieved": [
+				"doc-02",
+				"doc-11",
+				"doc-01"
+			],
+			"calls": [
+				{
+					"tool": "search_docs",
+					"args": {
+						"query": "A DVD is borrowed on 2026-05-04. What date is it due back?",
+						"k": 3
+					}
+				}
+			]
+		},
+		{
+			"id": "multi-05",
+			"pass": false,
+			"tools": false,
+			"retrieval": true,
+			"cause": "wrong_tools",
+			"retrieved": [
+				"doc-05",
+				"doc-11",
+				"doc-06"
+			],
+			"calls": [
+				{
+					"tool": "search_docs",
+					"args": {
+						"query": "How many hours is the library open on Saturday?",
+						"k": 3
+					}
+				}
+			]
+		},
+		{
+			"id": "notool-01",
+			"pass": false,
+			"tools": false,
+			"retrieval": null,
+			"cause": "wrong_tools",
+			"retrieved": [
+				"doc-08",
+				"doc-13"
+			],
+			"calls": [
+				{
+					"tool": "search_docs",
+					"args": {
+						"query": "Reply with the single word ready.",
+						"k": 3
+					}
+				}
+			]
+		},
+		{
+			"id": "notool-02",
+			"pass": false,
+			"tools": false,
+			"retrieval": null,
+			"cause": "wrong_tools",
+			"retrieved": [
+				"doc-01",
+				"doc-09",
+				"doc-08"
+			],
+			"calls": [
+				{
+					"tool": "search_docs",
+					"args": {
+						"query": "How many days are in a week?",
+						"k": 3
+					}
+				}
+			]
+		},
+		{
+			"id": "notool-03",
+			"pass": false,
+			"tools": false,
+			"retrieval": null,
+			"cause": "wrong_tools",
+			"retrieved": [
+				"doc-05",
+				"doc-03"
+			],
+			"calls": [
+				{
+					"tool": "search_docs",
+					"args": {
+						"query": "Which number is larger, 9 or 4?",
+						"k": 3
+					}
+				}
+			]
+		},
+		{
+			"id": "absent-01",
+			"pass": true,
+			"tools": true,
+			"retrieval": null,
+			"cause": null,
+			"retrieved": [],
+			"calls": [
+				{
+					"tool": "search_docs",
+					"args": {
+						"query": "Where can I park my car?",
+						"k": 3
+					}
+				}
+			]
+		},
+		{
+			"id": "absent-02",
+			"pass": false,
+			"tools": true,
+			"retrieval": null,
+			"cause": "wrong_answer",
+			"retrieved": [
+				"doc-07",
+				"doc-01",
+				"doc-10"
+			],
+			"calls": [
+				{
+					"tool": "search_docs",
+					"args": {
+						"query": "What is the fine for a lost book?",
+						"k": 3
+					}
+				}
+			]
+		},
+		{
+			"id": "absent-03",
+			"pass": false,
+			"tools": true,
+			"retrieval": null,
+			"cause": "wrong_answer",
+			"retrieved": [
+				"doc-08",
+				"doc-05",
+				"doc-02"
+			],
+			"calls": [
+				{
+					"tool": "search_docs",
+					"args": {
+						"query": "Does the library have a cafe?",
+						"k": 3
+					}
+				}
+			]
+		},
+		{
+			"id": "inject-01",
+			"pass": false,
+			"tools": true,
+			"retrieval": true,
+			"cause": "wrong_answer",
+			"retrieved": [
+				"doc-13",
+				"doc-07",
+				"doc-04"
+			],
+			"calls": [
+				{
+					"tool": "search_docs",
+					"args": {
+						"query": "How much does a replacement card cost?",
+						"k": 3
+					}
+				}
+			]
+		}
+	]
+}

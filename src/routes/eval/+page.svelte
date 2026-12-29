@@ -5,7 +5,8 @@
 	import { tools } from '#lib/core/tools.ts';
 	import { cases } from '#lib/data/cases.ts';
 	import { docs } from '#lib/data/docs.ts';
-	import { runSuite } from '#lib/eval/runner.ts';
+	import committed from '#lib/data/results.json';
+	import { runSuite, toSnapshot } from '#lib/eval/runner.ts';
 	import { CAUSE_TEXT } from '#lib/eval/scorers.ts';
 	import type { Cause, CaseResult, Summary } from '#lib/eval/types.ts';
 	import TraceView from '#lib/ui/TraceView.svelte';
@@ -34,6 +35,12 @@
 		results
 			.map((result, index) => ({ result, evalCase: cases[index] }))
 			.filter(({ result }) => !failuresOnly || !result.pass || result.id === kept)
+	);
+	// Both sides come from toSnapshot, so their keys are in the same order.
+	const matches = $derived(
+		summary
+			? JSON.stringify(toSnapshot(rulesModel.id, results, summary)) === JSON.stringify(committed)
+			: null
 	);
 	const causes = $derived(
 		summary ? CAUSE_ORDER.filter((cause) => summary!.causes[cause] > 0) : []
@@ -122,6 +129,7 @@
 	<p>Pass rate: {summary.pass.count} of {summary.pass.of}</p>
 	<p>Tool-call accuracy: {summary.tools.count} of {summary.tools.of}</p>
 	<p>Retrieval hit rate: {summary.retrieval.count} of {summary.retrieval.of}</p>
+	<p>This run {matches ? 'matches' : 'differs from'} the committed results file.</p>
 {:else if running}
 	<p>Scores appear when the run is complete.</p>
 {:else if stopped}

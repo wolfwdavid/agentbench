@@ -54,3 +54,19 @@ export type Summary = {
 	retrieval: Count;
 	causes: Record<Cause, number>;
 };
+
+// What the committed results file holds: flags, document ids and tool calls. No tool result,
+// passage, answer or reason text, and no timing.
+export type Snapshot = {
+	model: string;
+	summary: Summary;
+	cases: {
+		id: string;
+		pass: boolean;
+		tools: boolean | null;
+		retrieval: boolean | null;
+		cause: Cause | null;
+		retrieved: string[];
+		calls: { tool: string; args: unknown }[];
+	}[];
+};

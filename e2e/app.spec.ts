@@ -1,4 +1,6 @@
+import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
+import type { Snapshot } from '../src/lib/eval/types.ts';
 
 let failedResponses: string[];
 let consoleErrors: string[];
@@ -361,4 +363,23 @@ test('ignores a link to a case that does not exist', async ({ page }) => {
 	await expect(page.locator('main')).toContainText('Not run yet.');
 	await expect(page.getByRole('status')).toBeEmpty();
 	await expect(page.getByRole('table')).toHaveCount(0);
+});
+
+test('matches the committed results file', async ({ page }) => {
+	// Playwright runs from the project root.
+	const file = JSON.parse(readFileSync('src/lib/data/results.json', 'utf8')) as Snapshot;
+	await runSuite(page);
+	const main = page.locator('main');
+	const line = (label: string, count: { count: number; of: number }) =>
+		main.getByText(`${label}: ${count.count} of ${count.of}`, { exact: true });
+	await expect(line('Pass rate', file.summary.pass)).toBeVisible();
+	await expect(line('Tool-call accuracy', file.summary.tools)).toBeVisible();
+	await expect(line('Retrieval hit rate', file.summary.retrieval)).toBeVisible();
+	await expect(main).toContainText('This run matches the committed results file.');
+	expect(file.cases).toHaveLength(30);
+	for (const entry of file.cases) {
+		await expect(page.locator(`tr#${entry.id} td`).nth(COLUMN.result)).toHaveText(
+			entry.pass ? 'Pass' : 'Fail'
+		);
+	}
 });
