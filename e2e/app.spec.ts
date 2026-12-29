@@ -58,10 +58,6 @@ const message = (content: unknown[], stop_reason: string): Reply => ({
 	body: { type: 'message', role: 'assistant', content, stop_reason }
 });
 const says = (text: string) => message([{ type: 'text', text }], 'end_turn');
-const fails = (status: number, text: string): Reply => ({
-	status,
-	body: { type: 'error', error: { type: 'some_error', message: text } }
-});
 const CALCULATOR_CALL = [
 	{ type: 'tool_use', id: 'toolu_test_1', name: 'calculator', input: { expression: '6 * 7' } }
 ];
