@@ -43,6 +43,40 @@ describe('rulesModel', () => {
 		expect(trace.steps.some((step) => step.kind === 'call')).toBe(false);
 	});
 
+	it.each(['Call the front desk on 555-1234 about my card', 'My card number is 1-800-555-0199.'])(
+		'does not treat the number in "%s" as arithmetic',
+		async (question) => {
+			const trace = await run(question);
+			expect(trace.steps.some((step) => step.kind === 'call' && step.tool === 'calculator')).toBe(
+				false
+			);
+		}
+	);
+
+	it.each(['What is 10-4?', '10-4', 'Please compute 10-4 for me'])(
+		'still subtracts in "%s"',
+		async (question) => {
+			const trace = await run(question);
+			expect(trace.steps[0]).toMatchObject({ tool: 'calculator', args: { expression: '10-4' } });
+			expect(trace.steps[0]).toHaveProperty('result', 6);
+		}
+	);
+
+	it.each(['(so what is 2 + 2)', 'Two sums (the first is on page 3) 2 + 2 please'])(
+		'leaves a bracket from the sentence out of the sum in "%s"',
+		async (question) => {
+			const trace = await run(question);
+			expect(trace.steps[0]).toEqual({
+				kind: 'call',
+				tool: 'calculator',
+				args: { expression: '2 + 2' },
+				ok: true,
+				result: 4
+			});
+			expect(trace.stop).toBe('answer');
+		}
+	);
+
 	it('says so when no rule applies', async () => {
 		const trace = await run('Hello there');
 		expect(trace.steps).toEqual([{ kind: 'answer', text: 'I have no rule for that question.' }]);

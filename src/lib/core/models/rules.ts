@@ -1,11 +1,42 @@
 import type { Model, Step } from '../types.ts';
 
+// Words that ask for a sum, directly ahead of the numbers (or nothing ahead of them at all).
+const SUM_CUE = /(?:^|calculate|compute|evaluate|work out|what is|what's|how much is|=)\s*$/i;
+
+// Cut a run at every ")" that closes nothing: that bracket belongs to the sentence, not the sum.
+function splitAtStrayClose(run: string): { text: string; offset: number }[] {
+	const parts: { text: string; offset: number }[] = [];
+	let depth = 0;
+	let start = 0;
+	for (let i = 0; i < run.length; i++) {
+		if (run[i] === '(') depth++;
+		else if (run[i] === ')') {
+			if (depth > 0) depth--;
+			else {
+				parts.push({ text: run.slice(start, i), offset: start });
+				start = i + 1;
+			}
+		}
+	}
+	parts.push({ text: run.slice(start), offset: start });
+	return parts;
+}
+
 // shortcut: reads operators between numerals only, not arithmetic written in words; upgrade when word problems must work.
 function findExpressions(question: string): string[] {
-	const withoutDates = question.replace(/\d{4}-\d{2}-\d{2}/g, ' ');
-	return (withoutDates.match(/[\d.+\-*/() ]+/g) ?? [])
-		.map((run) => run.trim().replace(/\.+$/, '').trim())
-		.filter((run) => /\d[ ()]*[+\-*/][ ()-]*\d/.test(run));
+	const text = question.replace(/\d{4}-\d{2}-\d{2}/g, ' ');
+	const found: string[] = [];
+	for (const match of text.matchAll(/[\d.+\-*/() ]+/g)) {
+		for (const part of splitAtStrayClose(match[0])) {
+			const run = part.text.trim().replace(/\.+$/, '').trim();
+			if (!/\d[ ()]*[+\-*/][ ()-]*\d/.test(run)) continue;
+			// Digits joined only by tight hyphens (555-1234) are a number, not a subtraction, unless a sum was asked for.
+			const before = text.slice(0, match.index + part.offset);
+			if (/^\d+(-\d+)+$/.test(run) && !SUM_CUE.test(before)) continue;
+			found.push(run);
+		}
+	}
+	return found;
 }
 
 function expressionOf(step: Step): string | undefined {
