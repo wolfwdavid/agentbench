@@ -5,8 +5,10 @@
 	import { tools } from '#lib/core/tools.ts';
 	import type { Model, Step, StopReason } from '#lib/core/types.ts';
 	import ModelPicker from '#lib/ui/ModelPicker.svelte';
+	import { painted } from '#lib/ui/painted.ts';
 	import { session } from '#lib/ui/session.svelte.ts';
-	import TraceView, { STOP_TEXT } from '#lib/ui/TraceView.svelte';
+	import { stopText } from '#lib/ui/stopText.ts';
+	import TraceView from '#lib/ui/TraceView.svelte';
 
 	const STEP_DELAY_MS = 600;
 
@@ -59,13 +61,18 @@
 		}
 	};
 
+	function stopRun(event: MouseEvent) {
+		if (!running) return;
+		// The run ends, and the button is a submit button again, before the browser acts on this
+		// click; without this the same click would start a new run.
+		event.preventDefault();
+		controller?.abort();
+	}
+
 	async function ask(event: SubmitEvent) {
 		event.preventDefault();
-		// The same button stops a run in progress.
-		if (running) {
-			controller?.abort();
-			return;
-		}
+		// Enter in the question box must not stop a run; only the Stop button does.
+		if (running) return;
 		const real = session.choice !== 'rules';
 		const apiKey = session.apiKey.trim();
 		if (real && !apiKey) {
@@ -80,6 +87,7 @@
 		stop = null;
 		error = undefined;
 		status = 'Run started.';
+		await painted();
 		const trace = await runAgent({
 			question,
 			model,
@@ -96,7 +104,7 @@
 		error = trace.error;
 		answeredBy = real ? `real model ${trace.model}` : 'built-in rule-based policy';
 		const detail = trace.stop === 'model_error' && trace.error ? ` ${trace.error}` : '';
-		status = `Run finished. ${STOP_TEXT[trace.stop]}${detail}`;
+		status = `Run finished. ${stopText(trace.stop, trace.steps.length)}${detail}`;
 		running = false;
 	}
 </script>
@@ -114,9 +122,12 @@
 
 <form bind:this={form} onsubmit={ask}>
 	<label for="question">Your question</label>
-	<!-- Not required during a run, so an emptied box cannot block Stop. -->
+	<!-- Not required during a run, so Enter in an emptied box shows no validation message. -->
 	<input id="question" bind:value={question} required={!running} maxlength="300" autocomplete="off" />
-	<button type="submit">{running ? 'Stop' : 'Ask'}</button>
+	<!-- One element, so focus stays on it: it submits when idle and only stops while a run is in progress. -->
+	<button type={running ? 'button' : 'submit'} onclick={stopRun}>
+		{running ? 'Stop' : 'Ask'}
+	</button>
 </form>
 
 <h2>Try one of these</h2>

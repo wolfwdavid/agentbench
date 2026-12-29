@@ -11,6 +11,7 @@
 	import { CAUSE_TEXT } from '#lib/eval/scorers.ts';
 	import type { Cause, CaseResult, Summary } from '#lib/eval/types.ts';
 	import ModelPicker from '#lib/ui/ModelPicker.svelte';
+	import { painted } from '#lib/ui/painted.ts';
 	import { session } from '#lib/ui/session.svelte.ts';
 	import TraceView from '#lib/ui/TraceView.svelte';
 
@@ -117,6 +118,7 @@
 		summary = null;
 		stopped = false;
 		status = 'Suite started.';
+		await painted();
 		const outcome = await runSuite({
 			cases,
 			model,
@@ -229,7 +231,10 @@
 		bind:checked={failuresOnly}
 		onchange={() => {
 			kept = selected;
-			status = `Showing ${rows.length} of ${results.length} cases.`;
+			status =
+				results.length > 0
+					? `Showing ${rows.length} of ${results.length} cases.`
+					: 'No results to filter yet. Run the suite first.';
 		}}
 	/>
 	Show failures only

@@ -1,17 +1,7 @@
-<script lang="ts" module>
-	import { MAX_STEPS } from '#lib/core/agent.ts';
-	import type { Passage, Step, StopReason } from '#lib/core/types.ts';
-
-	export const STOP_TEXT: Record<StopReason, string> = {
-		answer: 'Stopped: the agent gave an answer.',
-		step_limit: `Stopped: reached the step limit of ${MAX_STEPS} steps.`,
-		aborted: 'Stopped: cancelled.',
-		model_error: 'Stopped: the model failed.',
-		repeated_call: 'Stopped: the agent repeated a tool call.'
-	};
-</script>
-
 <script lang="ts">
+	import type { Passage, Step, StopReason } from '#lib/core/types.ts';
+	import { stopText } from './stopText.ts';
+
 	let { steps, stop, error }: { steps: Step[]; stop: StopReason | null; error?: string } =
 		$props();
 </script>
@@ -49,7 +39,7 @@
 </ol>
 
 {#if stop}
-	<p>{STOP_TEXT[stop]}{error ? ` ${error}` : ''}</p>
+	<p>{stopText(stop, steps.length)}{error ? ` ${error}` : ''}</p>
 {/if}
 
 <style>
