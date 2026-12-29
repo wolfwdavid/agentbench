@@ -105,6 +105,20 @@ describe('runAgent', () => {
 		expect(inputs[1]).toEqual([failed]);
 	});
 
+	it('resolves with the full trace when the step callback throws', async () => {
+		const trace = await runAgent({
+			question: 'What is 2 + 2?',
+			model: rulesModel,
+			tools,
+			onStep: () => {
+				throw new Error('listener broke');
+			}
+		});
+		expect(trace.stop).toBe('answer');
+		expect(trace.steps).toHaveLength(2);
+		expect(trace.error).toBe('step callback failed: listener broke');
+	});
+
 	it('gives the same trace for the same question', async () => {
 		const run = () => runAgent({ question: 'What is 12 * (3 + 4)?', model: rulesModel, tools });
 		const first = await run();

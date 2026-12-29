@@ -14,7 +14,8 @@ export async function runAgent(opts: {
 }): Promise<Trace> {
 	const { question, model, tools, maxSteps = MAX_STEPS, signal, onStep } = opts;
 	const steps: Step[] = [];
-	const end = (stop: StopReason, error?: string): Trace => ({
+	let callbackError: string | undefined;
+	const end = (stop: StopReason, error = callbackError): Trace => ({
 		question,
 		model: model.id,
 		steps,
@@ -23,7 +24,12 @@ export async function runAgent(opts: {
 	});
 	const push = (step: Step) => {
 		steps.push(step);
-		onStep?.(step);
+		try {
+			onStep?.(step);
+		} catch (error) {
+			// A failing listener must not lose the run: note the first failure and carry on.
+			callbackError ??= `step callback failed: ${error instanceof Error ? error.message : String(error)}`;
+		}
 	};
 
 	for (let count = 0; count < maxSteps; count++) {
