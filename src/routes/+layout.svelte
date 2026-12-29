@@ -21,6 +21,11 @@
 		font-family: system-ui, sans-serif;
 	}
 
+	:global(button, input) {
+		font: inherit;
+		min-height: 24px;
+	}
+
 	:global(:focus-visible) {
 		outline: 3px solid currentColor;
 		outline-offset: 2px;

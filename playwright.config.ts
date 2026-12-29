@@ -9,6 +9,8 @@ export default defineConfig({
 	testDir: 'e2e',
 	forbidOnly: !!process.env.CI,
 	reporter: 'list',
+	// Steps are paced for the visitor, so a full run takes a few seconds.
+	expect: { timeout: 10000 },
 	use: {
 		// The trailing slash matters: tests navigate with relative URLs ('./').
 		baseURL: url

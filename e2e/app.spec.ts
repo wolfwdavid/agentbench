@@ -117,6 +117,69 @@ test('gives the same trace for the same question', async ({ page }) => {
 	expect(first).toContain('84');
 });
 
+test('works with the keyboard alone and keeps focus', async ({ page }) => {
+	await page.goto('./');
+	await page.locator('form[data-ready]').waitFor();
+	const status = page.getByRole('status');
+	await page.keyboard.press('Tab');
+	await expect(page.getByRole('link', { name: 'Skip to main content' })).toBeFocused();
+	await page.keyboard.press('Tab');
+	await expect(page.getByRole('textbox', { name: 'Your question' })).toBeFocused();
+	await page.keyboard.type('What is 1+1, 2+2 and 3+3?');
+	await page.keyboard.press('Tab');
+	const button = page.getByRole('button', { name: 'Ask', exact: true });
+	await expect(button).toBeFocused();
+	const outline = await button.evaluate((element) => {
+		const style = getComputedStyle(element);
+		return { style: style.outlineStyle, width: parseFloat(style.outlineWidth) };
+	});
+	expect(outline.style).not.toBe('none');
+	expect(outline.width).toBeGreaterThanOrEqual(2);
+
+	await page.keyboard.press('Enter');
+	await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeFocused();
+	await expect(status).toContainText('Step 1: calculator');
+	await expect(status).toContainText('Run finished.');
+	await expect(button).toBeFocused();
+	await expect(status).toContainText('Stopped: the agent gave an answer.');
+});
+
+test('cancels a run in progress', async ({ page }) => {
+	await page.goto('./');
+	const status = page.getByRole('status');
+	await ask(page, 'What is 1+1, 2+2 and 3+3?');
+	await page.getByRole('button', { name: 'Stop', exact: true }).click();
+	await expect(status).toContainText('Stopped: cancelled.');
+	const items = page.getByRole('list', { name: 'Agent steps' }).getByRole('listitem');
+	expect(await items.count()).toBeLessThan(4);
+
+	await ask(page, 'What is 2 + 2?');
+	await expect(status).toContainText('Run finished. Stopped: the agent gave an answer.');
+	await expect(items.last()).toContainText('2 + 2 = 4');
+});
+
+test('fills the question from an example without starting a run', async ({ page }) => {
+	await page.goto('./');
+	await page.locator('form[data-ready]').waitFor();
+	await page.getByRole('button', { name: 'How long can I borrow a DVD?' }).click();
+	await expect(page.getByRole('textbox', { name: 'Your question' })).toHaveValue(
+		'How long can I borrow a DVD?'
+	);
+	await expect(page.getByRole('status')).toBeEmpty();
+});
+
+test('has one status region', async ({ page }) => {
+	await page.goto('./');
+	await ask(page, 'What is 5 / 0?');
+	const main = page.locator('main#main');
+	await expect(main.getByRole('status')).toContainText('Run finished.');
+	await expect(main.locator('[role="status"]')).toHaveCount(1);
+	await expect(main.locator('[role="alert"]')).toHaveCount(0);
+	await expect(main.locator('[aria-live]')).toHaveCount(0);
+	await expect(main.getByRole('list', { name: 'Agent steps' })).toHaveCount(1);
+	await expect(main.locator('[role="status"] ol, [role="status"] li')).toHaveCount(0);
+});
+
 test('loads under the base path', async ({ page }) => {
 	const response = await page.goto('./');
 	expect(response?.status()).toBe(200);

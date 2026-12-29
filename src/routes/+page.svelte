@@ -2,31 +2,77 @@
 	import { runAgent } from '#lib/core/agent.ts';
 	import { rulesModel } from '#lib/core/models/rules.ts';
 	import { tools } from '#lib/core/tools.ts';
-	import type { Step, StopReason } from '#lib/core/types.ts';
+	import type { Model, Step, StopReason } from '#lib/core/types.ts';
 	import TraceView, { STOP_TEXT } from '#lib/ui/TraceView.svelte';
+
+	const STEP_DELAY_MS = 600;
+
+	const examples = [
+		'What is 12 * (3 + 4)?',
+		'How long can I borrow a DVD?',
+		'How many days from 2026-01-01 to 2026-03-01?',
+		'What is 1+1, 2+2, 3+3, 4+4, 5+5, 6+6 and 7+7?'
+	];
 
 	let question = $state('');
 	let steps = $state<Step[]>([]);
 	let stop = $state<StopReason | null>(null);
 	let error = $state<string | undefined>();
 	let status = $state('');
+	let running = $state(false);
+	let controller: AbortController | undefined;
 	// Set once the page is interactive, so nothing types into a form that cannot answer yet.
 	let form: HTMLFormElement;
 
 	$effect(() => {
 		form.dataset.ready = '';
+		return () => controller?.abort();
 	});
+
+	// A pause that ends early, by rejecting, when the run is cancelled.
+	function wait(ms: number, signal?: AbortSignal): Promise<void> {
+		return new Promise((resolve, reject) => {
+			const cancel = () => {
+				clearTimeout(timer);
+				reject(new Error('cancelled'));
+			};
+			const timer = setTimeout(() => {
+				signal?.removeEventListener('abort', cancel);
+				resolve();
+			}, ms);
+			if (signal?.aborted) cancel();
+			else signal?.addEventListener('abort', cancel, { once: true });
+		});
+	}
+
+	// The built-in model, slowed down so each step can be seen and announced.
+	const pacedModel: Model = {
+		id: rulesModel.id,
+		async next(input) {
+			const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+			await wait(still ? 0 : STEP_DELAY_MS, input.signal);
+			return rulesModel.next(input);
+		}
+	};
 
 	async function ask(event: SubmitEvent) {
 		event.preventDefault();
+		// The same button stops a run in progress.
+		if (running) {
+			controller?.abort();
+			return;
+		}
+		controller = new AbortController();
+		running = true;
 		steps = [];
 		stop = null;
 		error = undefined;
 		status = 'Run started.';
 		const trace = await runAgent({
 			question,
-			model: rulesModel,
+			model: pacedModel,
 			tools,
+			signal: controller.signal,
 			onStep: (step) => {
 				steps.push(step);
 				const what =
@@ -36,7 +82,9 @@
 		});
 		stop = trace.stop;
 		error = trace.error;
-		status = `Run finished. ${STOP_TEXT[trace.stop]}`;
+		const detail = trace.stop === 'model_error' && trace.error ? ` ${trace.error}` : '';
+		status = `Run finished. ${STOP_TEXT[trace.stop]}${detail}`;
+		running = false;
 	}
 </script>
 
@@ -53,9 +101,17 @@
 
 <form bind:this={form} onsubmit={ask}>
 	<label for="question">Your question</label>
-	<input id="question" bind:value={question} required maxlength="300" autocomplete="off" />
-	<button type="submit">Ask</button>
+	<!-- Not required during a run, so an emptied box cannot block Stop. -->
+	<input id="question" bind:value={question} required={!running} maxlength="300" autocomplete="off" />
+	<button type="submit">{running ? 'Stop' : 'Ask'}</button>
 </form>
+
+<h2>Try one of these</h2>
+<ul>
+	{#each examples as example (example)}
+		<li><button type="button" onclick={() => (question = example)}>{example}</button></li>
+	{/each}
+</ul>
 
 <p role="status">{status}</p>
 
@@ -68,10 +124,18 @@
 
 	input {
 		width: min(100%, 30rem);
-		font: inherit;
 	}
 
-	button {
-		font: inherit;
+	h2 {
+		font-size: 1rem;
+	}
+
+	ul {
+		list-style: none;
+		padding: 0;
+	}
+
+	li {
+		margin-block: 0.25rem;
 	}
 </style>
