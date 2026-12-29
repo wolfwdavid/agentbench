@@ -1026,3 +1026,99 @@ test('reflows at 320 pixels and keeps controls at least 24 pixels tall', async (
 	}
 	await expect(page.getByRole('checkbox', { name: 'Show failures only' })).toBeVisible();
 });
+
+// Records the text of the status region once per painted frame, so a text that was set and
+// replaced before the browser painted is not counted: nobody saw or heard it.
+async function recordStatus(page: Page) {
+	await page.evaluate(() => {
+		const seen: string[] = [];
+		(window as unknown as { seen: string[] }).seen = seen;
+		const region = document.querySelector('main [role="status"]')!;
+		const sample = () => {
+			const text = region.textContent ?? '';
+			if (text !== seen.at(-1)) seen.push(text);
+			requestAnimationFrame(sample);
+		};
+		requestAnimationFrame(sample);
+	});
+	return () => page.evaluate(() => (window as unknown as { seen: string[] }).seen);
+}
+
+test('does not stop a run when Enter is pressed in the question box', async ({ page }) => {
+	await page.goto('./');
+	await page.locator('form[data-ready]').waitFor();
+	const seen = await recordStatus(page);
+	const status = page.getByRole('status');
+	const box = page.getByRole('textbox', { name: 'Your question' });
+	await ask(page, 'What is 1+1, 2+2 and 3+3?');
+	await expect(status).toContainText('Step 1: calculator');
+	await box.focus();
+	await page.keyboard.press('Enter');
+	// A run that Enter had cancelled would never reach its second step.
+	await expect(status).toContainText('Step 2: calculator');
+	await page.keyboard.press('Enter');
+	await expect(status).toHaveText('Run finished. Stopped: the agent gave an answer.');
+	await expect(page.getByRole('list', { name: 'Agent steps' }).getByRole('listitem')).toHaveCount(4);
+	for (const text of await seen()) expect(text).not.toContain('Stopped: cancelled.');
+
+	// The Stop button still stops a run from the keyboard.
+	await ask(page, 'What is 1+1, 2+2 and 3+3?');
+	const stop = page.getByRole('button', { name: 'Stop', exact: true });
+	await stop.focus();
+	await page.keyboard.press('Enter');
+	await expect(status).toContainText('Stopped: cancelled.');
+});
+
+test('says nothing misleading when the failures filter is ticked before a run', async ({ page }) => {
+	const button = await openEval(page);
+	const main = page.locator('main');
+	await page.getByRole('checkbox', { name: 'Show failures only' }).check();
+	await expect(page.getByRole('status')).toHaveText('No results to filter yet. Run the suite first.');
+	await expect(main).not.toContainText('Showing 0 of 0 cases.');
+
+	await button.click();
+	await expect(page.getByRole('status')).toContainText('Suite finished');
+	const rows = page.getByRole('table', { name: 'Results for each case' }).locator('tbody tr');
+	const file = JSON.parse(readFileSync('src/lib/data/results.json', 'utf8')) as Snapshot;
+	await expect(rows).toHaveCount(file.summary.pass.of - file.summary.pass.count);
+	await expect(rows.getByRole('cell', { name: 'Pass', exact: true })).toHaveCount(0);
+});
+
+test('announces the start and the end of a run under reduced motion', async ({ page }) => {
+	await page.emulateMedia({ reducedMotion: 'reduce' });
+	// The start text must come between the two end texts, or a repeated run changes nothing.
+	const startedBetween = (texts: string[], started: string, ended: RegExp) => {
+		const first = texts.findIndex((text) => ended.test(text));
+		const last = texts.findLastIndex((text) => ended.test(text));
+		const start = texts.indexOf(started, first);
+		expect(first).toBeGreaterThanOrEqual(0);
+		expect(start).toBeGreaterThan(first);
+		expect(last).toBeGreaterThan(start);
+	};
+
+	await page.goto('./');
+	await page.locator('form[data-ready]').waitFor();
+	let seen = await recordStatus(page);
+	const status = page.getByRole('status');
+	const final = 'Run finished. Stopped: the agent gave an answer.';
+	await ask(page, 'What is 2 + 2?');
+	await expect(status).toHaveText(final);
+	// One frame, so the recorder has sampled the first end text before the second run starts.
+	await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+	await ask(page, 'What is 2 + 2?');
+	await expect.poll(async () => (await seen()).filter((text) => text === final).length).toBe(2);
+	const asked = await seen();
+	startedBetween(asked, 'Run started.', /^Run finished\./);
+	expect(asked.at(-1)).toBe(final);
+
+	const button = await openEval(page);
+	seen = await recordStatus(page);
+	await button.click();
+	await expect(status).toContainText('Suite finished');
+	await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+	await button.click();
+	await expect
+		.poll(async () => (await seen()).filter((text) => text.startsWith('Suite finished')).length)
+		.toBe(2);
+	startedBetween(await seen(), 'Suite started.', /^Suite finished/);
+});
