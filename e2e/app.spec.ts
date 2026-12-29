@@ -659,3 +659,156 @@ test('allows connections to the provider and nowhere else', async ({ page }) => 
 	offOriginRequests = [];
 	providerOnly();
 });
+
+const REFUSAL = 'I could not find that in the documents.';
+
+// Records every dialog; dismisses it unless told to accept.
+function watchDialogs(page: Page) {
+	const dialogs = { messages: [] as string[], accept: false };
+	page.on('dialog', (dialog) => {
+		dialogs.messages.push(dialog.message());
+		void (dialogs.accept ? dialog.accept() : dialog.dismiss());
+	});
+	return dialogs;
+}
+
+async function openEval(page: Page) {
+	await page.goto('./eval');
+	await page.locator('button[data-ready]').waitFor();
+	return page.getByRole('button', { name: 'Run suite', exact: true });
+}
+
+test('runs the suite against a real model only after confirming the request ceiling', async ({
+	page
+}) => {
+	const sent = await mockProvider(page, () => says(REFUSAL));
+	const dialogs = watchDialogs(page);
+	const button = await openEval(page);
+	await chooseModel(page, 'claude-haiku-5-5');
+	const status = page.getByRole('status');
+	const main = page.locator('main');
+
+	await button.click();
+	await expect(status).toHaveText('Suite not started.');
+	expect(dialogs.messages).toHaveLength(1);
+	expect(dialogs.messages[0]).toContain('180 requests');
+	expect(dialogs.messages[0]).toContain('api.anthropic.com');
+	expect(dialogs.messages[0]).toContain('30 cases');
+	expect(dialogs.messages[0]).not.toContain(KEY);
+	expect(sent).toHaveLength(0);
+	await expect(page.getByRole('table')).toHaveCount(0);
+
+	dialogs.accept = true;
+	await button.click();
+	await expect(status).toHaveText(/^Suite finished: \d+ of 30 passed\.$/);
+	expect(dialogs.messages).toHaveLength(2);
+	expect(sent).toHaveLength(30);
+	for (const request of sent) expect(request.body.model).toBe('claude-haiku-5-5');
+	await expect(main).toContainText(
+		'Real-model run: claude-haiku-5-5. These results are not the published results and are not saved.'
+	);
+	await expect(main).toContainText(/Pass rate: \d+ of 30/);
+	await expect(main).toContainText(/Tool-call accuracy: \d+ of 30/);
+	await expect(main).toContainText(/Retrieval hit rate: \d+ of 14/);
+	await expect(main).not.toContainText('the committed results file');
+	await expect(page.getByRole('table', { name: /real model: claude-haiku-5-5/ })).toHaveCount(1);
+	for (const id of ['absent-01', 'absent-02', 'absent-03']) {
+		await expect(page.locator(`tr#${id} td`).nth(COLUMN.result)).toHaveText('Pass');
+		await expect(page.locator(`tr#${id} td`).nth(COLUMN.actual)).toHaveText(REFUSAL);
+	}
+	expect(await main.innerText()).not.toContain(KEY);
+	providerOnly();
+});
+
+test('shows the committed-results line for the built-in model only', async ({ page }) => {
+	const sent = await mockProvider(page, () => says(REFUSAL));
+	const dialogs = watchDialogs(page);
+	dialogs.accept = true;
+	const button = await openEval(page);
+	await chooseModel(page, 'claude-haiku-5-5');
+	const status = page.getByRole('status');
+	const main = page.locator('main');
+	await button.click();
+	await expect(status).toContainText('Suite finished');
+	await expect(main).toContainText('Real-model run: claude-haiku-5-5.');
+	await expect(main).not.toContainText('the committed results file');
+	expect(sent).toHaveLength(30);
+
+	await modelSelect(page).selectOption('rules');
+	await button.click();
+	await expect(main).toContainText('This run matches the committed results file.');
+	await expect(main).not.toContainText('Real-model run');
+	await expect(page.getByRole('table')).toHaveAccessibleName('Results for each case');
+	expect(dialogs.messages).toHaveLength(1);
+	expect(sent).toHaveLength(30);
+	providerOnly();
+});
+
+test('stops a real-model suite at the first provider error', async ({ page }) => {
+	const sent = await mockProvider(page, () => fails(401, 'invalid x-api-key'));
+	const dialogs = watchDialogs(page);
+	dialogs.accept = true;
+	const button = await openEval(page);
+	await chooseModel(page, 'claude-haiku-5-5');
+	await button.click();
+	const status = page.getByRole('status');
+	const main = page.locator('main');
+	await expect(status).toContainText('Suite stopped after 1 of 30 cases.');
+	await expect(status).toContainText('The provider rejected the key (401).');
+	expect(sent).toHaveLength(1);
+	await expect(main).toContainText('Scores are shown only for a complete run.');
+	await expect(main).toContainText('Real-model run: claude-haiku-5-5.');
+	const rows = page.getByRole('table').locator('tbody tr');
+	await expect(rows).toHaveCount(1);
+	await expect(rows.locator('td').nth(COLUMN.result)).toHaveText('Fail');
+	expect((await rows.locator('td').nth(COLUMN.reason).innerText()).trim()).not.toBe('');
+	await rows.getByRole('link', { name: /^Trace for / }).click();
+	await expect(main).toContainText(
+		'Stopped: the model failed. The provider rejected the key (401).'
+	);
+	await expect(button).toHaveText('Run suite');
+	expect(sent).toHaveLength(1);
+	expectProviderFailuresOnly([401]);
+	providerOnly();
+});
+
+test('does not start a real-model suite from a link', async ({ page }) => {
+	const sent = await mockProvider(page, () => says(REFUSAL));
+	const dialogs = watchDialogs(page);
+	await page.goto('./');
+	await page.locator('form[data-ready]').waitFor();
+	await chooseModel(page, 'claude-haiku-5-5');
+	// A same-origin link click is handled by the router with no reload, so the key is still in memory.
+	await page.evaluate(() => {
+		const link = document.createElement('a');
+		link.href = './eval#inject-01';
+		link.textContent = 'Linked case';
+		document.querySelector('main')!.append(link);
+	});
+	await page.getByRole('link', { name: 'Linked case' }).click();
+	await expect(page.getByRole('heading', { level: 1 })).toHaveText('Evaluation suite');
+	await expect(page).toHaveURL(/\/eval#inject-01$/);
+	await page.locator('button[data-ready]').waitFor();
+	await page.getByText('Real model (optional)').click();
+	await expect(keyField(page)).toHaveValue(KEY);
+	await expect(modelSelect(page)).toHaveValue('claude-haiku-5-5');
+	await expect(page.locator('main')).toContainText('Not run yet.');
+	await expect(page.getByRole('status')).toBeEmpty();
+	await expect(page.getByRole('table')).toHaveCount(0);
+	expect(dialogs.messages).toEqual([]);
+	expect(sent).toHaveLength(0);
+	providerOnly();
+});
+
+test('asks for the key before a real-model suite', async ({ page }) => {
+	const sent = await mockProvider(page, () => says(REFUSAL));
+	const dialogs = watchDialogs(page);
+	const button = await openEval(page);
+	await chooseModel(page, 'claude-haiku-5-5', '');
+	await button.click();
+	await expect(page.getByRole('status')).toHaveText('Enter your Anthropic API key first.');
+	await expect(button).toHaveText('Run suite');
+	expect(dialogs.messages).toEqual([]);
+	expect(sent).toHaveLength(0);
+	providerOnly();
+});
